@@ -10,6 +10,12 @@ This repository is linked to a [v0](https://v0.app) project. You can continue de
 
 ## Getting Started
 
+Install the dependencies once after cloning the repository:
+
+```bash
+npm install
+```
+
 ### Configure MongoDB
 
 The app requires a MongoDB connection. Copy `.env.example` to `.env.local` and set `MONGODB_URI` to the connection string for your MongoDB database. `MONGODB_DB_NAME` defaults to `nadine_shop`.
