@@ -177,6 +177,23 @@ const formatQuantity = (value: number, unit: string) => {
 const getSaleVat = (sale: Sale) => Number(sale.vatAmount ?? (sale.vat ? Number(sale.total) - Number(sale.total) / 1.18 : 0))
 const getSaleRevenue = (sale: Sale) => Number(sale.total) - getSaleVat(sale)
 
+const COLD_START_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 15_000, 15_000]
+
+async function fetchWithColdStartRetry(path: string, init?: RequestInit) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const response = await fetch(path, init)
+      if (![502, 503, 504].includes(response.status) || attempt === COLD_START_RETRY_DELAYS_MS.length) {
+        return response
+      }
+    } catch (error) {
+      if (attempt === COLD_START_RETRY_DELAYS_MS.length) throw error
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, COLD_START_RETRY_DELAYS_MS[attempt]))
+  }
+}
+
 export default function Page() {
   const [loggedIn, setLoggedIn] = useState(false)
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null)
@@ -185,6 +202,9 @@ export default function Page() {
   const [username, setUsername] = useState('admin')
   const [password, setPassword] = useState('')
   const [loginError, setLoginError] = useState('')
+  const [loginPending, setLoginPending] = useState(false)
+  const [dataLoading, setDataLoading] = useState(false)
+  const [dataError, setDataError] = useState('')
   const [purchaseDeleteError, setPurchaseDeleteError] = useState('')
   const [deleteConfirmation, setDeleteConfirmation] = useState<string | null>(null)
   const deleteConfirmationResolver = useRef<((confirmed: boolean) => void) | null>(null)
@@ -235,26 +255,34 @@ export default function Page() {
   }
 
   const loadData = async () => {
-    const response = await fetch('/api/data', { cache: 'no-store' })
-    if (!response.ok) {
-      return
-    }
+    setDataLoading(true)
+    setDataError('')
 
-    const payload = await response.json()
-    if (!payload.ok) {
-      return
-    }
+    try {
+      const response = await fetchWithColdStartRetry('/api/data', { cache: 'no-store' })
+      const payload = await response.json()
+      if (!response.ok || !payload.ok) {
+        setDataError(payload.error ?? 'Unable to load shop data. Please try again.')
+        return
+      }
 
-    setProducts(payload.products ?? [])
-    setSales(payload.sales ?? [])
-    setDebts(payload.debts ?? [])
-    setPettyCash(payload.pettyCash ?? [])
-    setPurchases(payload.purchases ?? [])
-    setDebtPayments(payload.debtPayments ?? [])
-    setAccountBalances(payload.accountBalances ?? { cash: 0, bank: 0, mobile_money: 0, other: 0 })
-    setOpeningEquityAdjustment(Number(payload.openingEquityAdjustment ?? 0))
-    setCashMovements(payload.cashMovements ?? [])
-    setBusinessExpenses(payload.expenses ?? [])
+      setProducts(payload.products ?? [])
+      setSales(payload.sales ?? [])
+      setDebts(payload.debts ?? [])
+      setPettyCash(payload.pettyCash ?? [])
+      setPurchases(payload.purchases ?? [])
+      setDebtPayments(payload.debtPayments ?? [])
+      setAccountBalances(payload.accountBalances ?? { cash: 0, bank: 0, mobile_money: 0, other: 0 })
+      setOpeningEquityAdjustment(Number(payload.openingEquityAdjustment ?? 0))
+      setCashMovements(payload.cashMovements ?? [])
+      setBusinessExpenses(payload.expenses ?? [])
+    } catch (error) {
+      setDataError(error instanceof TypeError
+        ? 'Unable to connect to the server. Check your internet or DNS connection, then try again.'
+        : 'The server returned an invalid response. Please try again.')
+    } finally {
+      setDataLoading(false)
+    }
   }
 
   useEffect(() => {
@@ -374,29 +402,37 @@ export default function Page() {
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault()
     setLoginError('')
+    setLoginPending(true)
 
-    const response = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, password }),
-    })
+    try {
+      const response = await fetchWithColdStartRetry('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      })
 
-    const payload = await response.json()
-    if (!response.ok || !payload.ok) {
-      if (payload.systemControl) {
-        setSystemControl(payload.systemControl)
-        setGlobalNotice(payload.systemControl.enabled ? payload.systemControl.message : null)
+      const payload = await response.json()
+      if (!response.ok || !payload.ok) {
+        if (payload.systemControl) {
+          setSystemControl(payload.systemControl)
+          setGlobalNotice(payload.systemControl.enabled ? payload.systemControl.message : null)
+        }
+        setLoginError(payload.error ?? 'Login failed.')
+        return
       }
-      setLoginError(payload.error ?? 'Login failed.')
-      return
-    }
 
-    const role = (payload.user?.role ?? 'admin') as UserRole
-    if (payload.systemControl) setSystemControl(payload.systemControl)
-    setCurrentUser({ username: payload.user.username, role })
-    setLoggedIn(true)
-    setGlobalNotice(payload.systemControl?.enabled ? payload.systemControl.message : null)
-    await loadData()
+      const role = (payload.user?.role ?? 'admin') as UserRole
+      if (payload.systemControl) setSystemControl(payload.systemControl)
+      setCurrentUser({ username: payload.user.username, role })
+      setLoggedIn(true)
+      setGlobalNotice(payload.systemControl?.enabled ? payload.systemControl.message : null)
+    } catch (error) {
+      setLoginError(error instanceof TypeError
+        ? 'Unable to connect to the server. Check your internet or DNS connection, then try again.'
+        : 'The server returned an invalid response. Please try again.')
+    } finally {
+      setLoginPending(false)
+    }
   }
 
   const addToCart = (product: Product) => {
@@ -876,7 +912,7 @@ export default function Page() {
           <form onSubmit={handleLogin}>
             <label>
               Username
-              <input value={username} onChange={(event) => setUsername(event.target.value)} />
+              <input value={username} onChange={(event) => setUsername(event.target.value)} disabled={loginPending} />
             </label>
             <label>
               Password
@@ -885,13 +921,19 @@ export default function Page() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="Enter password"
+                disabled={loginPending}
               />
             </label>
 
             {loginError ? <div className="error-text">{loginError}</div> : null}
+            {loginPending ? (
+              <p className="connection-status" role="status">
+                Connecting to your shop. The server may take up to about a minute to wake after inactivity.
+              </p>
+            ) : null}
 
-            <button className="primary-btn" type="submit">
-              Sign in <ChevronRight />
+            <button className="primary-btn" type="submit" disabled={loginPending}>
+              {loginPending ? 'Connecting...' : 'Sign in'} <ChevronRight />
             </button>
           </form>
         </section>
@@ -1001,6 +1043,26 @@ export default function Page() {
               <div className="global-notice-copy">
                 <strong>System message</strong>
                 <span>{globalNotice}</span>
+              </div>
+            </aside>
+          ) : null}
+          {dataLoading ? (
+            <aside className="global-notice is-loading" role="status">
+              <span className="global-notice-icon"><RefreshCw /></span>
+              <div className="global-notice-copy">
+                <strong>Connecting to server</strong>
+                <span>Loading your shop data. The first request after inactivity may take up to about a minute.</span>
+              </div>
+            </aside>
+          ) : dataError ? (
+            <aside className="global-notice" role="alert">
+              <span className="global-notice-icon"><AlertTriangle /></span>
+              <div className="global-notice-copy">
+                <strong>Shop data could not load</strong>
+                <span>{dataError}</span>
+                <button className="text-btn" onClick={() => void loadData()} disabled={dataLoading}>
+                  <RefreshCw /> Try again
+                </button>
               </div>
             </aside>
           ) : null}

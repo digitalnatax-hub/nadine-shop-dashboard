@@ -438,6 +438,11 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
 .global-notice-copy { display:grid; gap:4px; min-width:0; padding-top:1px; }
 .global-notice-copy strong { color:#9d302b; font-size:10px; font-weight:800; letter-spacing:1.1px; text-transform:uppercase; }
 .global-notice-copy span { overflow-wrap:anywhere; color:#4e2927; font-size:13px; font-weight:600; line-height:1.55; }
+.global-notice.is-loading { border-color:#cce9e5; border-left-color:var(--teal); background:#f2fbf9; color:var(--primary); }
+.global-notice.is-loading .global-notice-icon { background:#e1f3f2; color:var(--teal); }
+.global-notice.is-loading .global-notice-copy strong { color:var(--primary); }
+.global-notice.is-loading .global-notice-copy span { color:var(--muted); }
+.connection-status { margin:0; color:var(--muted); font-size:12px; line-height:1.5; }
 .system-lock-banner { display:grid; gap:4px; padding:12px 14px; margin-bottom:18px; border:1px solid #f0d8d5; border-radius:10px; background:#fff5f4; color:#7b2c2c; }
 .system-lock-banner strong { font-size:12px; letter-spacing:.9px; text-transform:uppercase; }
 .system-lock-banner span { font-size:13px; line-height:1.5; }
