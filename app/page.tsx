@@ -12,6 +12,8 @@ import {
   ChevronRight,
   ChevronUp,
   CircleDollarSign,
+  Eye,
+  EyeOff,
   FileText,
   ImagePlus,
   KeyRound,
@@ -1421,6 +1423,7 @@ function ClientManagementPage() {
   const [migration, setMigration] = useState<{ complete: boolean; counts: { records: Record<string, number>; unassignedUsers: number } } | null>(null)
   const [tenantDrafts, setTenantDrafts] = useState<Record<string, { name: string; category: 'Shop' | 'Bar/Restaurant' }>>({})
   const [userDrafts, setUserDrafts] = useState<Record<string, { username: string; role: UserRole | ''; status: string; password: string }>>({})
+  const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({})
   const [newClient, setNewClient] = useState({ name: '', category: 'Shop', username: '', password: '' })
   const [loading, setLoading] = useState(true)
   const [working, setWorking] = useState('')
@@ -1507,14 +1510,19 @@ function ClientManagementPage() {
   }
 
   const setTenantStatus = async (tenant: ManagedTenant, status: string) => {
-    const action = status === 'archived' ? 'Archive' : status === 'suspended' ? 'Suspend' : 'Activate'
-    if (!window.confirm(`${action} ${tenant.name}? Its records will be preserved.`)) return
+    const action = status === 'archived' ? 'Delete account' : status === 'suspended' ? 'Suspend' : 'Activate'
+    const confirmation = status === 'archived'
+      ? `Delete ${tenant.name}'s account? Access will be archived, but its business records will be preserved.`
+      : `${action} ${tenant.name}'s business account?`
+    if (!window.confirm(confirmation)) return
     setWorking(tenant.id)
     setError('')
     setNotice('')
     try {
       await sendRequest(`/api/admin/tenants/${encodeURIComponent(tenant.id)}`, 'PATCH', { status })
-      setNotice(`${tenant.name} is now ${status}.`)
+      setNotice(status === 'archived'
+        ? `${tenant.name}'s account was deleted (archived); its business records were preserved.`
+        : `${tenant.name}'s business account is now ${status}.`)
       await refresh()
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to change client status.')
@@ -1538,6 +1546,7 @@ function ClientManagementPage() {
       if (draft.password) updates.password = draft.password
       await sendRequest(`/api/admin/users/${encodeURIComponent(user.username)}`, 'PATCH', updates)
       setNotice(`${user.username} updated.`)
+      setVisiblePasswords((current) => ({ ...current, [user.id]: false }))
       await refresh()
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to update user.')
@@ -1690,9 +1699,12 @@ function ClientManagementPage() {
               </div>
               <div className="managed-actions">
                 <button className="outline-btn" onClick={() => void saveTenant(tenant)} disabled={working === tenant.id || tenant.legacy}>Save</button>
-                <select aria-label={`Set ${tenant.name} status`} value={tenant.status} onChange={(event) => void setTenantStatus(tenant, event.target.value)} disabled={working === tenant.id || tenant.legacy}>
-                  <option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option>
-                </select>
+                <button className="outline-btn" onClick={() => void setTenantStatus(tenant, tenant.status === 'active' ? 'suspended' : 'active')} disabled={working === tenant.id || tenant.legacy}>
+                  {tenant.status === 'active' ? 'Suspend' : 'Activate'}
+                </button>
+                <button className="outline-btn danger-outline" onClick={() => void setTenantStatus(tenant, 'archived')} disabled={working === tenant.id || tenant.legacy || tenant.status === 'archived'}>
+                  Delete account
+                </button>
               </div>
             </div>
           )
@@ -1703,7 +1715,7 @@ function ClientManagementPage() {
 
       <section className="panel user-management-panel" id="business-login-accounts">
         <div className="panel-head">
-          <div><h2>Business login accounts</h2><p>These are sign-in accounts for the businesses above, not separate businesses. Reset passwords or manage account access here.</p></div>
+          <div><h2>Business login accounts</h2><p>These are sign-in accounts for the businesses above, not separate businesses. Set a new password and use the eye button to show or hide it before saving.</p></div>
           <span className="count-badge teal-bg">{users.filter((user) => user.role !== 'superadmin').length} accounts</span>
         </div>
         {loading ? <p>Loading business logins…</p> : (
@@ -1716,7 +1728,24 @@ function ClientManagementPage() {
               <label>Username<input value={draft.username} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, username: event.target.value } })} /></label>
               <label>Role<select value={draft.role} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, role: event.target.value as UserRole | '' } })}><option value="">Needs role assignment</option><option value="admin">Administrator</option><option value="cashier">Cashier</option></select></label>
               <label>Account status<select value={draft.status} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, status: event.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option></select></label>
-              <label>New password<input type="password" placeholder="Leave blank to keep" value={draft.password} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, password: event.target.value } })} /></label>
+              <label>New password
+                <span className="password-toggle-field">
+                  <input
+                    type={visiblePasswords[user.id] ? 'text' : 'password'}
+                    placeholder="Leave blank to keep"
+                    value={draft.password}
+                    onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, password: event.target.value } })}
+                  />
+                  <button
+                    type="button"
+                    aria-label={visiblePasswords[user.id] ? 'Hide new password' : 'Show new password'}
+                    title={visiblePasswords[user.id] ? 'Hide password' : 'Show password'}
+                    onClick={() => setVisiblePasswords((current) => ({ ...current, [user.id]: !current[user.id] }))}
+                  >
+                    {visiblePasswords[user.id] ? <EyeOff /> : <Eye />}
+                  </button>
+                </span>
+              </label>
               <span className="managed-user-tenant">{tenantName}{!user.role ? ' · role required' : ''}</span>
               <div className="managed-actions">
                 <button className="outline-btn" onClick={() => void saveUser(user)} disabled={working === user.id}>Save user</button>

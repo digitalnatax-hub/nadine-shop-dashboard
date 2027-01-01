@@ -540,6 +540,11 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
 .managed-actions select { min-width:100px; height:36px; border:1px solid var(--border); border-radius:8px; background:#fff; font-size:10px; }
 .danger-outline { color:var(--red); }
 .managed-user-row { display:grid; grid-template-columns:1fr 1fr 1fr 1.2fr .9fr auto; align-items:center; gap:12px; padding:14px 0; border-top:1px solid #eef1f2; }
+.password-toggle-field { position:relative; display:block; }
+.password-toggle-field > input { padding-right:40px; }
+.password-toggle-field > button { position:absolute; top:50%; right:5px; display:grid; place-items:center; width:28px; height:28px; padding:0; transform:translateY(-50%); border:0; border-radius:6px; background:transparent; color:var(--muted); }
+.password-toggle-field > button:hover { background:#edf6f6; color:var(--teal); }
+.password-toggle-field > button svg { width:16px; height:16px; }
 .managed-user-row.is-platform-user { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; }
 .managed-user-row.is-platform-user strong { color:var(--foreground); }
 .managed-user-tenant { padding-top:14px; }
