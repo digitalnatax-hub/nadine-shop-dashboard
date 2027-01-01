@@ -598,8 +598,9 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
   .server-orders-panel .table-panel { margin:0 -18px -18px; }
 }
 
-.sidebar { height:100vh; max-height:100vh; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; scrollbar-color:rgba(209,224,232,.5) rgba(255,255,255,.06); scrollbar-width:thin; }
+.sidebar { min-height:0; height:100vh; height:100dvh; max-height:100vh; max-height:100dvh; flex:0 0 244px; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; scrollbar-color:rgba(209,224,232,.5) rgba(255,255,255,.06); scrollbar-width:thin; }
 .sidebar::-webkit-scrollbar { width:6px; }
 .sidebar::-webkit-scrollbar-thumb { border-radius:6px; background:rgba(209,224,232,.4); }
 .sidebar::-webkit-scrollbar-track { background:rgba(255,255,255,.06); }
 @media(min-width:721px) { .sidebar { position:sticky; top:0; align-self:flex-start; } }
+@media(min-width:721px) and (max-width:1000px) { .sidebar { flex-basis:210px; } }
