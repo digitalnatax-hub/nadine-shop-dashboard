@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 export type UserSession = {
   username: string
   role: string
+  tenantId?: string
   expiresAt: number
 }
 
@@ -14,10 +15,11 @@ function getSessionSecret() {
   return secret
 }
 
-export function createSessionToken(username: string, role: string) {
+export function createSessionToken(username: string, role: string, tenantId?: string) {
   const payload: UserSession = {
     username,
     role,
+    ...(tenantId ? { tenantId } : {}),
     expiresAt: Date.now() + 12 * 60 * 60 * 1000,
   }
   const encodedPayload = Buffer.from(JSON.stringify(payload)).toString('base64url')

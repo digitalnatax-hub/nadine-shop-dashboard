@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { Document } from 'mongodb'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
 type SaleItem = { productId?: number; name: string; qty: number; unit: string; price: number; buy: number }
 type DebtRecord = Document & {
@@ -19,10 +20,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     await ensureDatabaseSchema()
     const { id } = await params
     const body = await request.json()
-    const sales = await getCollection<any>('sales')
-    const products = await getCollection<any>('products')
+    const sales = await getTenantCollection<any>(request, 'sales')
+    const products = await getTenantCollection<any>(request, 'products')
     const sale = await sales.findOne({ id })
     if (!sale) return NextResponse.json({ ok: false, error: 'Sale not found.' }, { status: 404 })
+    if (sale.serverOrderId) return NextResponse.json({ ok: false, error: 'Server orders must be changed through the Servers page.' }, { status: 409 })
     if (sale.creditDebtId !== undefined) return NextResponse.json({ ok: false, error: 'Settled credit sales cannot be edited. Reverse the payment first.' }, { status: 400 })
 
     const requested = Array.isArray(body.items) ? body.items : []
@@ -83,7 +85,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       updatedSale.customerBalance = 0
       await sales.updateOne({ _id: sale._id }, { $set: updatedSale })
       if (sale.creditDebtId === undefined) {
-        await (await getCollection<any>('cash_movements')).updateOne({ id: `SALE-${id}` }, { $set: { amount: updatedSale.total, date: updatedSale.date } })
+        await (await getTenantCollection<any>(request, 'cash_movements')).updateOne({ id: `SALE-${id}` }, { $set: { amount: updatedSale.total, date: updatedSale.date } })
       }
       return NextResponse.json({ ok: true, sale: { id, date: updatedSale.date, items: newItems, vat, total: updatedSale.total, profit } })
     } catch (error) {
@@ -96,17 +98,18 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await ensureDatabaseSchema()
     const { id } = await params
-    const sales = await getCollection<any>('sales')
-    const products = await getCollection<any>('products')
+    const sales = await getTenantCollection<any>(request, 'sales')
+    const products = await getTenantCollection<any>(request, 'products')
     const sale = await sales.findOne({ id })
     if (!sale) return NextResponse.json({ ok: false, error: 'Sale not found.' }, { status: 404 })
+    if (sale.serverOrderId) return NextResponse.json({ ok: false, error: 'Server orders must be changed through the Servers page.' }, { status: 409 })
 
     if (sale.creditDebtId !== undefined) {
-      const debts = await getCollection<DebtRecord>('debts')
+      const debts = await getTenantCollection<DebtRecord>(request, 'debts')
       const creditSaleDebt = await debts.findOne({ id: Number(sale.creditDebtId), saleId: id })
       if (creditSaleDebt) {
         if (Number(creditSaleDebt.paidAmount ?? 0) > 0 || Number(creditSaleDebt.amount ?? 0) < Number(creditSaleDebt.original ?? 0)) {
@@ -136,7 +139,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
         }
         const removedPayment = await sales.deleteOne({ _id: sale._id, paymentAmount: sale.paymentAmount })
         if (!removedPayment.deletedCount) return NextResponse.json({ ok: false, error: 'The legacy payment changed before it could be deleted.' }, { status: 409 })
-        await (await getCollection<any>('cash_movements')).deleteOne({ id: `PAY-LEGACY-${id}` })
+        await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `PAY-LEGACY-${id}` })
         return NextResponse.json({ ok: true, removedOrphanedPayment: true })
       }
       const paymentAmount = Number(sale.paymentAmount ?? sale.total ?? 0)
@@ -167,7 +170,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
         await debts.updateOne({ id: debt.id }, { $set: { status: debt.status, amount: oldBalance, paidAmount: oldPaidAmount, paidAt: debt.paidAt } })
         return NextResponse.json({ ok: false, error: 'The payment sale could not be reversed.' }, { status: 409 })
       }
-      await (await getCollection<any>('cash_movements')).deleteOne({ id: `PAY-LEGACY-${id}` })
+      await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `PAY-LEGACY-${id}` })
       if (debt.saleId) {
         await sales.updateOne({ id: debt.saleId }, { $set: {
           paymentStatus: nextPaidAmount === 0 ? 'unpaid' : 'partial',
@@ -193,7 +196,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       for (const [productId, qty] of restored) await products.updateOne({ id: productId }, { $inc: { stock: -qty } })
       return NextResponse.json({ ok: false, error: 'Sale changed before it could be deleted.' }, { status: 409 })
     }
-    await (await getCollection<any>('cash_movements')).deleteOne({ id: `SALE-${id}` })
+    await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `SALE-${id}` })
     return NextResponse.json({ ok: true })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to delete sale.'

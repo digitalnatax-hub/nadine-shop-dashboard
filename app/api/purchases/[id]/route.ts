@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
 type PurchaseItemInput = { productId: number; qty: number; unitCost: number }
 
-async function hasLaterInventoryActivity(purchase: any, productIds: number[]) {
+async function hasLaterInventoryActivity(request: Request, purchase: any, productIds: number[]) {
   const productIdSet = new Set(productIds)
   const purchaseTime = new Date(purchase.createdAt ?? `${purchase.date}T00:00:00`).getTime()
   const [sales, purchases] = await Promise.all([
-    (await getCollection<any>('sales')).find({}).toArray(),
-    (await getCollection<any>('inventory_purchases')).find({}).toArray(),
+    (await getTenantCollection<any>(request, 'sales')).find({}).toArray(),
+    (await getTenantCollection<any>(request, 'inventory_purchases')).find({}).toArray(),
   ])
 
   const laterSale = sales.some((sale) => {
@@ -52,7 +53,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     await ensureDatabaseSchema()
     const { id } = await params
     const body = await request.json()
-    const purchases = await getCollection<any>('inventory_purchases')
+    const purchases = await getTenantCollection<any>(request, 'inventory_purchases')
     purchase = await purchases.findOne({ id })
     if (!purchase) return NextResponse.json({ ok: false, error: 'Inventory purchase not found.' }, { status: 404 })
 
@@ -75,7 +76,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ ok: false, error: 'Enter a supplier, valid items, payment method, VAT, and payment amount.' }, { status: 400 })
     }
 
-    const debts = await getCollection<any>('debts')
+    const debts = await getTenantCollection<any>(request, 'debts')
     linkedDebt = await debts.findOne({ purchaseId: id, kind: 'supplier' })
     const laterPayments = Number(linkedDebt?.paidAmount ?? 0)
     if (paidAmount + laterPayments > total) {
@@ -84,11 +85,11 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
     const oldItems: any[] = purchase.items ?? []
     const affectedIds = [...new Set([...oldItems.map((item) => Number(item.productId)), ...items.map((item) => item.productId)])]
-    if (await hasLaterInventoryActivity(purchase, affectedIds)) {
+    if (await hasLaterInventoryActivity(request, purchase, affectedIds)) {
       return NextResponse.json({ ok: false, error: 'This purchase has later sales or purchases using the same products; reverse those transactions first.' }, { status: 409 })
     }
 
-    const products = await getCollection<any>('products')
+    const products = await getTenantCollection<any>(request, 'products')
     const itemSnapshots = new Map<number, { stock: number; buy: number }>()
     const oldByProduct = new Map(oldItems.map((item) => [Number(item.productId), item]))
     const newByProduct = new Map(items.map((item) => [item.productId, item]))
@@ -160,8 +161,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       await debts.insertOne(linkedDebt)
     }
 
-    const movements = await getCollection<any>('cash_movements')
-    const pettyCash = await getCollection<any>('petty_cash')
+    const movements = await getTenantCollection<any>(request, 'cash_movements')
+    const pettyCash = await getTenantCollection<any>(request, 'petty_cash')
     if (paidAmount > 0 && paymentMethod === 'petty_cash') {
       await movements.deleteOne({ id: `PURCHASE-${id}` })
       await pettyCash.updateOne({ reference: id, type: 'inventory_purchase_payment' }, { $set: { amount: paidAmount, date, reason: `Inventory purchase ${id}` } }, { upsert: true })
@@ -177,42 +178,42 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ ok: true, purchase: updatedPurchase })
   } catch (error) {
     for (const item of applied.reverse()) {
-      await (await getCollection<any>('products')).updateOne({ id: item.productId }, { $set: { stock: item.stock, buy: item.buy } })
+      await (await getTenantCollection<any>(request, 'products')).updateOne({ id: item.productId }, { $set: { stock: item.stock, buy: item.buy } })
     }
     if (purchaseUpdated && purchase) {
-      await (await getCollection<any>('inventory_purchases')).updateOne({ _id: purchase._id }, { $set: purchase })
+      await (await getTenantCollection<any>(request, 'inventory_purchases')).updateOne({ _id: purchase._id }, { $set: purchase })
     }
     if (linkedDebt?._id) {
-      await (await getCollection<any>('debts')).updateOne({ _id: linkedDebt._id }, { $set: linkedDebt })
+      await (await getTenantCollection<any>(request, 'debts')).updateOne({ _id: linkedDebt._id }, { $set: linkedDebt })
     }
     const message = error instanceof Error ? error.message : 'Unable to update inventory purchase.'
     return NextResponse.json({ ok: false, error: message }, { status: message.includes('not found') ? 404 : 409 })
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const restoredProducts: { id: number; stock: number; buy: number }[] = []
 
   try {
     await ensureDatabaseSchema()
     const { id } = await params
-    const purchases = await getCollection<any>('inventory_purchases')
+    const purchases = await getTenantCollection<any>(request, 'inventory_purchases')
     const purchase = await purchases.findOne({ id })
     if (!purchase) return NextResponse.json({ ok: false, error: 'Inventory purchase not found.' }, { status: 404 })
 
     const items: any[] = purchase.items ?? []
     const productIds = items.map((item) => Number(item.productId))
-    if (await hasLaterInventoryActivity(purchase, productIds)) {
+    if (await hasLaterInventoryActivity(request, purchase, productIds)) {
       return NextResponse.json({ ok: false, error: 'This purchase has later sales or purchases using the same products; reverse those transactions first.' }, { status: 409 })
     }
 
-    const debts = await getCollection<any>('debts')
+    const debts = await getTenantCollection<any>(request, 'debts')
     const debt = await debts.findOne({ purchaseId: id, kind: 'supplier' })
     if (debt && Number(debt.paidAmount ?? 0) > 0) {
       return NextResponse.json({ ok: false, error: 'Reverse supplier payments before deleting this purchase.' }, { status: 409 })
     }
 
-    const products = await getCollection<any>('products')
+    const products = await getTenantCollection<any>(request, 'products')
     for (const item of items) {
       const product = await products.findOne({ id: Number(item.productId) })
       if (!product) continue
@@ -223,12 +224,12 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
     await purchases.deleteOne({ _id: purchase._id })
     if (debt) await debts.deleteOne({ _id: debt._id })
-    await (await getCollection<any>('cash_movements')).deleteOne({ id: `PURCHASE-${id}` })
-    await (await getCollection<any>('petty_cash')).deleteOne({ reference: id, type: 'inventory_purchase_payment' })
+    await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `PURCHASE-${id}` })
+    await (await getTenantCollection<any>(request, 'petty_cash')).deleteOne({ reference: id, type: 'inventory_purchase_payment' })
     return NextResponse.json({ ok: true })
   } catch (error) {
     for (const product of restoredProducts) {
-      await (await getCollection<any>('products')).updateOne({ id: product.id }, { $set: { stock: product.stock, buy: product.buy } })
+      await (await getTenantCollection<any>(request, 'products')).updateOne({ id: product.id }, { $set: { stock: product.stock, buy: product.buy } })
     }
     const message = error instanceof Error ? error.message : 'Unable to delete inventory purchase.'
     return NextResponse.json({ ok: false, error: message }, { status: message.includes('not found') ? 404 : 409 })

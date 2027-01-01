@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
 function isValidDate(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
@@ -29,7 +30,7 @@ export async function POST(request: Request) {
       user: String(body.user ?? 'unknown'),
       createdAt: new Date(),
     }
-    await (await getCollection<any>('cash_movements')).insertOne(movement)
+    await (await getTenantCollection<any>(request, 'cash_movements')).insertOne(movement)
 
     return NextResponse.json({ ok: true, movement })
   } catch (error) {

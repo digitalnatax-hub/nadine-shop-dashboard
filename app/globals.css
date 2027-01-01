@@ -512,3 +512,64 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
 .settings-success svg { width:15px; height:15px; }
 @media(max-width:1000px) { .settings-grid { grid-template-columns:1fr; } .settings-security-card { grid-column:auto; } }
 @media(max-width:720px) { .settings-card { padding:19px; } .settings-profile { align-items:flex-start; } .settings-profile-avatar { width:64px; height:64px; } .settings-form-footer,.settings-security-row { align-items:flex-start; flex-direction:column; } }
+
+.admin-feedback,.admin-success { margin:0 0 16px; padding:13px 15px; border-radius:9px; font-size:12px; }
+.admin-feedback { border:1px solid #f0cbc7; background:#fff7f5; }
+.admin-success { border:1px solid #d6eee3; background:#f2faf6; color:#18734f; }
+.migration-card,.client-create-panel,.client-list-panel,.user-management-panel,.server-orders-panel { margin-bottom:18px; }
+.migration-card { border-color:#f0dfbd; background:linear-gradient(135deg,#fffdf8,#fff); }
+.migration-counts { display:flex; flex-wrap:wrap; gap:9px; margin:18px 0; }
+.migration-counts span { padding:8px 11px; border:1px solid #eee6d5; border-radius:8px; background:#fff; color:var(--muted); font-size:11px; }
+.migration-counts strong { color:var(--foreground); }
+.muted-copy,.server-accounting-note { color:var(--muted); font-size:11px; line-height:1.6; }
+.admin-form-actions { grid-column:1/-1; display:flex; align-items:center; gap:12px; }
+.admin-form-actions span { color:var(--muted); font-size:11px; }
+.managed-client-row { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(150px,.7fr) auto; align-items:center; gap:20px; padding:15px 0; border-top:1px solid #eef1f2; }
+.managed-client-fields { display:grid; grid-template-columns:1.2fr .8fr; gap:12px; }
+.managed-client-row label,.managed-user-row label { display:grid; gap:6px; color:var(--muted); font-size:10px; font-weight:700; }
+.managed-client-row input,.managed-client-row select,.managed-user-row input,.managed-user-row select,.server-add-form input,.server-payment-cell input,.server-payment-cell select { width:100%; min-width:0; height:38px; padding:0 10px; border:1px solid var(--border); border-radius:8px; background:#fff; color:var(--foreground); font:inherit; font-size:11px; }
+.managed-client-meta { display:grid; justify-items:start; gap:7px; }
+.managed-client-meta small,.managed-user-tenant { color:var(--muted); font-size:10px; }
+.managed-actions { display:flex; align-items:center; gap:7px; }
+.managed-actions .outline-btn { white-space:nowrap; }
+.managed-actions select { min-width:100px; height:36px; border:1px solid var(--border); border-radius:8px; background:#fff; font-size:10px; }
+.danger-outline { color:var(--red); }
+.managed-user-row { display:grid; grid-template-columns:1fr 1fr 1fr 1.2fr .9fr auto; align-items:center; gap:12px; padding:14px 0; border-top:1px solid #eef1f2; }
+.managed-user-row.is-platform-user { display:flex; justify-content:space-between; color:var(--muted); font-size:11px; }
+.managed-user-row.is-platform-user strong { color:var(--foreground); }
+.managed-user-tenant { padding-top:14px; }
+.server-workspace-grid { display:grid; grid-template-columns:minmax(280px,.8fr) minmax(0,1.2fr); gap:18px; margin-bottom:18px; }
+.server-workspace-grid > .panel { min-width:0; }
+.server-add-form { display:grid; grid-template-columns:1fr auto; gap:9px; margin:18px 0; }
+.server-roster-row { display:flex; align-items:center; gap:10px; padding:12px 0; border-top:1px solid #eef1f2; }
+.server-avatar { flex:none; display:grid; place-items:center; width:34px; height:34px; border-radius:11px; background:#e4f5f3; color:var(--teal); font-size:13px; font-weight:800; }
+.server-roster-info { min-width:0; flex:1; }
+.server-roster-info strong,.server-roster-info small { display:block; }
+.server-roster-info strong { font-size:12px; }
+.server-roster-info small { margin-top:4px; color:var(--muted); font-size:10px; }
+.server-add-item { display:flex; align-items:flex-end; }
+.server-order-draft { margin:0 0 18px; padding:13px; border:1px solid #e8eff1; border-radius:10px; background:#f8fbfb; }
+.server-order-draft > div:not(.server-order-total) { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 0; font-size:11px; }
+.server-order-draft button { display:grid; place-items:center; border:0; background:none; color:var(--red); }
+.server-order-draft button svg { width:14px; }
+.server-vat-toggle { display:flex; align-items:center; gap:8px; margin:10px 0; color:var(--muted); font-size:10px; }
+.server-order-total { display:flex; justify-content:space-between; padding-top:12px; border-top:1px solid var(--border); font-size:12px; }
+.server-payment-inputs { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:18px 0; }
+.server-payment-inputs label { display:grid; gap:7px; color:var(--muted); font-size:10px; font-weight:700; }
+.server-accounting-note { margin:13px 0 0; }
+.server-payment-cell { display:grid; grid-template-columns:85px 92px auto; gap:5px; align-items:center; min-width:260px; }
+.server-payment-cell input,.server-payment-cell select { height:32px; padding:0 6px; }
+.server-payment-cell .outline-btn { padding:8px; }
+.server-orders-panel .table-panel { margin:0 -22px -22px; }
+.server-orders-panel table { min-width:820px; }
+@media(max-width:1150px) { .managed-client-row { grid-template-columns:1fr auto; } .managed-client-meta { grid-column:1; } .managed-actions { grid-column:2; grid-row:1/3; } .managed-user-row { grid-template-columns:repeat(3,minmax(0,1fr)); } .managed-user-tenant { padding-top:0; } }
+@media(max-width:900px) { .server-workspace-grid { grid-template-columns:1fr; } }
+@media(max-width:720px) {
+  .managed-client-row,.managed-user-row { display:flex; align-items:stretch; flex-direction:column; gap:12px; }
+  .managed-client-fields,.server-payment-inputs { grid-template-columns:1fr; }
+  .managed-actions { align-items:stretch; }
+  .managed-user-tenant { padding-top:0; }
+  .server-add-form { grid-template-columns:1fr; }
+  .server-roster-row { flex-wrap:wrap; }
+  .server-orders-panel .table-panel { margin:0 -18px -18px; }
+}

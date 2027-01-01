@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { randomUUID } from 'node:crypto'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     await ensureDatabaseSchema()
-    const products = await (await getCollection<any>('products')).find({}).sort({ _id: -1 }).toArray()
+    const products = await (await getTenantCollection<any>(request, 'products')).find({}).sort({ _id: -1 }).toArray()
     return NextResponse.json({ ok: true, products: products.map((product) => ({
       id: Number(product.id),
       name: product.name,
@@ -54,7 +56,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: 'Choose a valid payment account.' }, { status: 400 })
     }
 
-    const products = await getCollection<any>('products')
+    const products = await getTenantCollection<any>(request, 'products')
     const last = await products.find({}).sort({ id: -1 }).limit(1).next()
     const id = Number(last?.id ?? 0) + 1
     productId = id
@@ -77,7 +79,7 @@ export async function POST(request: Request) {
     let purchase = null
     let debt = null
     if (openingValue > 0 && openingPayment) {
-      purchaseId = `PO-OPEN-${id}-${Date.now()}`
+      purchaseId = `PO-OPEN-${id}-${randomUUID()}`
       const purchaseItem = { productId: id, name, qty: stock, unit, unitCost: buy, priorStock: 0, priorCost: buy }
       purchase = {
         id: purchaseId,
@@ -92,10 +94,10 @@ export async function POST(request: Request) {
         user: String(body.user ?? 'unknown'),
         createdAt: new Date(),
       }
-      await (await getCollection<any>('inventory_purchases')).insertOne(purchase)
+      await (await getTenantCollection<any>(request, 'inventory_purchases')).insertOne(purchase)
 
       if (openingPayment === 'credit') {
-        const debts = await getCollection<any>('debts')
+        const debts = await getTenantCollection<any>(request, 'debts')
         const lastDebt = await debts.find({}).sort({ id: -1 }).limit(1).next()
         debtId = Number(lastDebt?.id ?? 0) + 1
         debt = {
@@ -114,8 +116,8 @@ export async function POST(request: Request) {
         }
         await debts.insertOne(debt)
       } else if (paymentMethod === 'petty_cash') {
-        await (await getCollection<any>('petty_cash')).insertOne({
-          id: `PC-${Date.now().toString().slice(-8)}`,
+        await (await getTenantCollection<any>(request, 'petty_cash')).insertOne({
+          id: `PC-${randomUUID()}`,
           date: purchase.date,
           amount: openingValue,
           reason: `Opening stock: ${name}`,
@@ -127,7 +129,7 @@ export async function POST(request: Request) {
           createdAt: new Date(),
         })
       } else {
-        await (await getCollection<any>('cash_movements')).insertOne({
+        await (await getTenantCollection<any>(request, 'cash_movements')).insertOne({
           id: `PURCHASE-${purchaseId}`,
           date: purchase.date,
           account: paymentMethod,
@@ -142,13 +144,13 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true, product: { ...product }, purchase, debt })
   } catch (error) {
-    if (productId !== undefined && productSaved) await (await getCollection<any>('products')).deleteOne({ id: productId })
+    if (productId !== undefined && productSaved) await (await getTenantCollection<any>(request, 'products')).deleteOne({ id: productId })
     if (purchaseId) {
-      await (await getCollection<any>('inventory_purchases')).deleteOne({ id: purchaseId })
-      await (await getCollection<any>('cash_movements')).deleteOne({ id: `PURCHASE-${purchaseId}` })
-      await (await getCollection<any>('petty_cash')).deleteOne({ reference: purchaseId })
+      await (await getTenantCollection<any>(request, 'inventory_purchases')).deleteOne({ id: purchaseId })
+      await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `PURCHASE-${purchaseId}` })
+      await (await getTenantCollection<any>(request, 'petty_cash')).deleteOne({ reference: purchaseId })
     }
-    if (debtId !== undefined) await (await getCollection<any>('debts')).deleteOne({ id: debtId })
+    if (debtId !== undefined) await (await getTenantCollection<any>(request, 'debts')).deleteOne({ id: debtId })
     const message = error instanceof Error ? error.message : 'Unable to create product.'
     return NextResponse.json({ ok: false, error: message }, { status: 503 })
   }

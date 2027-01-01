@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { randomUUID } from 'node:crypto'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
 export async function POST(request: Request) {
   let expenseId: string | undefined
@@ -24,13 +26,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: 'Select a valid payment method.' }, { status: 400 })
     }
 
-    expenseId = `EX-${Date.now()}`
+    expenseId = `EX-${randomUUID()}`
     const paidAmount = paymentStatus === 'paid' ? total : 0
     const expense = { id: expenseId, date, category, description, supplier, amountExclVat, vatAmount, total, paidAmount, paymentStatus, paymentMethod, user: String(body.user ?? 'unknown'), createdAt: new Date() }
-    await (await getCollection<any>('business_expenses')).insertOne(expense)
+    await (await getTenantCollection<any>(request, 'business_expenses')).insertOne(expense)
 
     if (paymentStatus === 'unpaid') {
-      const debts = await getCollection<any>('debts')
+      const debts = await getTenantCollection<any>(request, 'debts')
       const last = await debts.find({}).sort({ id: -1 }).limit(1).next()
       debtId = Number(last?.id ?? 0) + 1
       await debts.insertOne({
@@ -49,8 +51,8 @@ export async function POST(request: Request) {
         createdAt: new Date(),
       })
     } else if (paymentMethod === 'petty_cash') {
-      await (await getCollection<any>('petty_cash')).insertOne({
-        id: `PC-${Date.now().toString().slice(-8)}`,
+      await (await getTenantCollection<any>(request, 'petty_cash')).insertOne({
+        id: `PC-${randomUUID()}`,
         date,
         amount: total,
         reason: description,
@@ -63,7 +65,7 @@ export async function POST(request: Request) {
         createdAt: new Date(),
       })
     } else {
-      await (await getCollection<any>('cash_movements')).insertOne({
+      await (await getTenantCollection<any>(request, 'cash_movements')).insertOne({
         id: `EXPENSE-${expenseId}`,
         date,
         account: paymentMethod,
@@ -78,11 +80,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, expense })
   } catch (error) {
     if (expenseId) {
-      await (await getCollection<any>('business_expenses')).deleteOne({ id: expenseId })
-      await (await getCollection<any>('cash_movements')).deleteOne({ id: `EXPENSE-${expenseId}` })
-      await (await getCollection<any>('petty_cash')).deleteOne({ reference: expenseId })
+      await (await getTenantCollection<any>(request, 'business_expenses')).deleteOne({ id: expenseId })
+      await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `EXPENSE-${expenseId}` })
+      await (await getTenantCollection<any>(request, 'petty_cash')).deleteOne({ reference: expenseId })
     }
-    if (debtId !== undefined) await (await getCollection<any>('debts')).deleteOne({ id: debtId })
+    if (debtId !== undefined) await (await getTenantCollection<any>(request, 'debts')).deleteOne({ id: debtId })
     const message = error instanceof Error ? error.message : 'Unable to record business expense.'
     return NextResponse.json({ ok: false, error: message }, { status: 503 })
   }

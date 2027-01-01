@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { ensureDatabaseSchema, getCollection } from '@/lib/db'
 import { createSessionToken, SESSION_COOKIE } from '@/lib/session'
+import { hashPassword, isPasswordHash, verifyPassword } from '@/lib/password'
 
 export async function POST(request: Request) {
   try {
@@ -12,13 +13,42 @@ export async function POST(request: Request) {
     }
 
     const users = await getCollection<any>('users')
-    const found = await users.findOne({
-      username: String(username).trim(),
-      password: String(password),
-    })
+    const found = await users.findOne({ username: String(username).trim() })
 
-    if (!found) {
+    if (!found || typeof found.password !== 'string' || !await verifyPassword(String(password), found.password)) {
       return NextResponse.json({ ok: false, error: 'Invalid credentials.' }, { status: 401 })
+    }
+
+    if (!['admin', 'cashier', 'superadmin'].includes(found.role)) {
+      return NextResponse.json({ ok: false, error: 'This account needs a role assignment before it can sign in.' }, { status: 403 })
+    }
+    if (found.status && found.status !== 'active') {
+      return NextResponse.json({ ok: false, error: 'This account is suspended or archived.' }, { status: 403 })
+    }
+
+    const tenantId = found.role === 'superadmin'
+      ? undefined
+      : String(found.tenantId ?? (['admin', 'cashier'].includes(found.username) ? 'nadine' : ''))
+    if (found.role !== 'superadmin' && !tenantId) {
+      return NextResponse.json({ ok: false, error: 'This account is not assigned to a client.' }, { status: 403 })
+    }
+
+    let tenant = null
+    if (tenantId) {
+      tenant = await (await getCollection<any>('tenants')).findOne({ id: tenantId })
+      if (tenant && tenant.status && tenant.status !== 'active') {
+        return NextResponse.json({ ok: false, error: 'This client account is suspended or archived.' }, { status: 403 })
+      }
+      if (!tenant && !['admin', 'cashier'].includes(found.username)) {
+        return NextResponse.json({ ok: false, error: 'This account is not assigned to an active client.' }, { status: 403 })
+      }
+    }
+
+    if (!isPasswordHash(found.password)) {
+      await users.updateOne(
+        { _id: found._id, password: found.password },
+        { $set: { password: await hashPassword(String(password)) } },
+      )
     }
 
     const settings = await getCollection<any>('system_settings')
@@ -45,9 +75,12 @@ export async function POST(request: Request) {
         id: found.id ?? found._id?.toString?.() ?? found._id,
         username: found.username,
         role: found.role,
+        tenantId,
+        businessName: tenant?.name ?? (tenantId ? "Nadine's Shop" : undefined),
+        businessCategory: tenant?.category ?? (tenantId ? 'Shop' : undefined),
       },
     })
-    response.cookies.set(SESSION_COOKIE, createSessionToken(found.username, found.role), {
+    response.cookies.set(SESSION_COOKIE, createSessionToken(found.username, found.role, tenantId), {
       httpOnly: true,
       sameSite: 'strict',
       secure: process.env.NODE_ENV === 'production',

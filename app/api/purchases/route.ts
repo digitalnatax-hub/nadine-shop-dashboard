@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { randomUUID } from 'node:crypto'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
 type PurchaseItem = { productId: number; qty: number; unitCost: number }
 
@@ -37,7 +39,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: 'A credit purchase cannot also have an amount paid now.' }, { status: 400 })
     }
 
-    const products = await getCollection<any>('products')
+    const products = await getTenantCollection<any>(request, 'products')
     const purchaseItems = []
     for (const item of items) {
       const product = await products.findOne({ id: item.productId })
@@ -52,14 +54,14 @@ export async function POST(request: Request) {
       purchaseItems.push({ productId: item.productId, name: product.name, qty: item.qty, unit: product.unit, unitCost: item.unitCost, priorStock: currentStock, priorCost: currentCost })
     }
 
-    purchaseId = `PO-${Date.now()}`
+    purchaseId = `PO-${randomUUID()}`
     const purchase = { id: purchaseId, date, supplier, items: purchaseItems, subtotal, vatAmount, total, paidAmount, paymentMethod, user: String(body.user ?? 'unknown'), createdAt: new Date() }
-    await (await getCollection<any>('inventory_purchases')).insertOne(purchase)
+    await (await getTenantCollection<any>(request, 'inventory_purchases')).insertOne(purchase)
 
     let debt = null
     const outstanding = total - paidAmount
     if (outstanding > 0) {
-      const debts = await getCollection<any>('debts')
+      const debts = await getTenantCollection<any>(request, 'debts')
       const last = await debts.find({}).sort({ id: -1 }).limit(1).next()
       debtId = Number(last?.id ?? 0) + 1
       debt = {
@@ -80,8 +82,8 @@ export async function POST(request: Request) {
     }
 
     if (paidAmount > 0 && paymentMethod === 'petty_cash') {
-      await (await getCollection<any>('petty_cash')).insertOne({
-        id: `PC-${Date.now().toString().slice(-8)}`,
+      await (await getTenantCollection<any>(request, 'petty_cash')).insertOne({
+        id: `PC-${randomUUID()}`,
         date,
         amount: paidAmount,
         reason: `Inventory purchase ${purchaseId}`,
@@ -93,7 +95,7 @@ export async function POST(request: Request) {
         createdAt: new Date(),
       })
     } else if (paidAmount > 0) {
-      await (await getCollection<any>('cash_movements')).insertOne({
+      await (await getTenantCollection<any>(request, 'cash_movements')).insertOne({
         id: `PURCHASE-${purchaseId}`,
         date,
         account: paymentMethod,
@@ -108,14 +110,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, purchase, debt })
   } catch (error) {
     for (const item of applied.reverse()) {
-      await (await getCollection<any>('products')).updateOne({ id: item.id }, { $set: { stock: item.stock, buy: item.buy } })
+      await (await getTenantCollection<any>(request, 'products')).updateOne({ id: item.id }, { $set: { stock: item.stock, buy: item.buy } })
     }
-    if (purchaseId) await (await getCollection<any>('inventory_purchases')).deleteOne({ id: purchaseId })
+    if (purchaseId) await (await getTenantCollection<any>(request, 'inventory_purchases')).deleteOne({ id: purchaseId })
     if (purchaseId) {
-      await (await getCollection<any>('cash_movements')).deleteOne({ id: `PURCHASE-${purchaseId}` })
-      await (await getCollection<any>('petty_cash')).deleteOne({ reference: purchaseId })
+      await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `PURCHASE-${purchaseId}` })
+      await (await getTenantCollection<any>(request, 'petty_cash')).deleteOne({ reference: purchaseId })
     }
-    if (debtId !== undefined) await (await getCollection<any>('debts')).deleteOne({ id: debtId })
+    if (debtId !== undefined) await (await getTenantCollection<any>(request, 'debts')).deleteOne({ id: debtId })
     const message = error instanceof Error ? error.message : 'Unable to record inventory purchase.'
     return NextResponse.json({ ok: false, error: message }, { status: message.includes('not found') ? 404 : 503 })
   }

@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server'
 import { getCollection } from '@/lib/db'
-import { readRequestSession } from '@/lib/session'
+import { isSuperadmin } from '@/lib/tenancy'
 
-const DEFAULT_SYSTEM_NAME = "Nadine's Shop"
+const DEFAULT_SYSTEM_NAME = 'Mali Stock'
 const MAX_PROFILE_PICTURE_BYTES = 2 * 1024 * 1024
 
 type SystemSettings = {
@@ -40,7 +40,7 @@ export async function GET(request: Request) {
         : DEFAULT_SYSTEM_NAME,
     }
 
-    if (readRequestSession(request)?.role === 'superadmin') {
+    if (await isSuperadmin(request)) {
       settings.profilePicture = typeof saved?.profilePicture === 'string' ? saved.profilePicture : null
     }
 
@@ -55,7 +55,7 @@ export async function GET(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  if (readRequestSession(request)?.role !== 'superadmin') {
+  if (!await isSuperadmin(request)) {
     return NextResponse.json({ ok: false, error: 'Superadmin access required.' }, { status: 403 })
   }
 

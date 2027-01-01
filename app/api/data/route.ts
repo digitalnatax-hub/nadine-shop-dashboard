@@ -1,73 +1,84 @@
 import { NextResponse } from 'next/server'
 import { ensureDatabaseSchema, getCollection } from '@/lib/db'
 import { getPettyCashBalanceChange } from '@/lib/finance'
+import { getRequestContext, getTenantCollection } from '@/lib/tenancy'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     await ensureDatabaseSchema()
+    const context = await getRequestContext(request)
+    if (!context) return NextResponse.json({ ok: false, error: 'Sign in to load business data.' }, { status: 401 })
+    const collectionFor = (name: string) => context.role === 'superadmin'
+      ? getCollection<any>(name)
+      : getTenantCollection<any>(request, name)
 
-    const productsCol = await getCollection<any>('products')
-    const salesCol = await getCollection<any>('sales')
-    const debtsCol = await getCollection<any>('debts')
-    const pettyCashCol = await getCollection<any>('petty_cash')
-    const debtPaymentsCol = await getCollection<any>('debt_payments')
-    const purchasesCol = await getCollection<any>('inventory_purchases')
-    const cashMovementsCol = await getCollection<any>('cash_movements')
-    const expensesCol = await getCollection<any>('business_expenses')
+    const productsCol = await collectionFor('products')
+    const salesCol = await collectionFor('sales')
+    const debtsCol = await collectionFor('debts')
+    const pettyCashCol = await collectionFor('petty_cash')
+    const debtPaymentsCol = await collectionFor('debt_payments')
+    const purchasesCol = await collectionFor('inventory_purchases')
+    const cashMovementsCol = await collectionFor('cash_movements')
+    const expensesCol = await collectionFor('business_expenses')
 
     const products = await productsCol.find({}).sort({ _id: -1 }).toArray()
     let debts = await debtsCol.find({}).sort({ _id: -1 }).toArray()
-    for (const debt of debts) {
-      if (debt.kind !== 'customer' || debt.saleId || !Array.isArray(debt.items) || !debt.items.length) continue
-      const saleId = `CR-${debt.id}-LEGACY`
-      const total = Number(debt.original ?? debt.amount ?? 0)
-      const vat = Boolean(debt.vat)
-      const subtotal = vat ? total / 1.18 : total
-      const profit = debt.items.reduce((sum: number, item: any) => sum + (Number(item.price ?? 0) - Number(item.buy ?? 0)) * Number(item.qty ?? 0), 0)
-      const createdAt = debt.createdAt ? new Date(debt.createdAt) : new Date()
-      const date = createdAt.toISOString().slice(0, 10)
-      await salesCol.updateOne({ id: saleId }, { $setOnInsert: {
-        id: saleId,
-        date,
-        customer: debt.name,
-        items: debt.items,
-        subtotal,
-        total,
-        vatRate: vat ? 0.18 : 0,
-        vatAmount: total - subtotal,
-        profit,
-        vat,
-        creditDebtId: Number(debt.id),
-        paymentStatus: Number(debt.amount ?? 0) <= 0 ? 'paid' : Number(debt.paidAmount ?? 0) > 0 ? 'partial' : 'unpaid',
-        amountPaid: Number(debt.paidAmount ?? 0),
-        customerBalance: Number(debt.amount ?? 0),
-        createdAt,
-      } }, { upsert: true })
-      await debtsCol.updateOne({ _id: debt._id, saleId: { $exists: false } }, { $set: { saleId } })
+    if (context.role !== 'superadmin') {
+      for (const debt of debts) {
+        if (debt.kind !== 'customer' || debt.saleId || !Array.isArray(debt.items) || !debt.items.length) continue
+        const saleId = `CR-${debt.id}-LEGACY`
+        const total = Number(debt.original ?? debt.amount ?? 0)
+        const vat = Boolean(debt.vat)
+        const subtotal = vat ? total / 1.18 : total
+        const profit = debt.items.reduce((sum: number, item: any) => sum + (Number(item.price ?? 0) - Number(item.buy ?? 0)) * Number(item.qty ?? 0), 0)
+        const createdAt = debt.createdAt ? new Date(debt.createdAt) : new Date()
+        const date = createdAt.toISOString().slice(0, 10)
+        await salesCol.updateOne({ id: saleId }, { $setOnInsert: {
+          id: saleId,
+          date,
+          customer: debt.name,
+          items: debt.items,
+          subtotal,
+          total,
+          vatRate: vat ? 0.18 : 0,
+          vatAmount: total - subtotal,
+          profit,
+          vat,
+          creditDebtId: Number(debt.id),
+          paymentStatus: Number(debt.amount ?? 0) <= 0 ? 'paid' : Number(debt.paidAmount ?? 0) > 0 ? 'partial' : 'unpaid',
+          amountPaid: Number(debt.paidAmount ?? 0),
+          customerBalance: Number(debt.amount ?? 0),
+          createdAt,
+        } }, { upsert: true })
+        await debtsCol.updateOne({ _id: debt._id, saleId: { $exists: false } }, { $set: { saleId } })
+      }
+      debts = await debtsCol.find({}).sort({ _id: -1 }).toArray()
     }
-    debts = await debtsCol.find({}).sort({ _id: -1 }).toArray()
     const sales = await salesCol.find({}).sort({ _id: -1 }).toArray()
-    for (const sale of sales) {
-      if (sale.paymentAmount !== undefined) {
-        await cashMovementsCol.updateOne({ id: `PAY-LEGACY-${sale.id}` }, { $setOnInsert: {
-          id: `PAY-LEGACY-${sale.id}`,
-          date: sale.date ?? sale.sale_date,
-          account: 'cash',
-          type: 'customer_receipt',
-          amount: Number(sale.paymentAmount ?? sale.total ?? 0),
-          reference: sale.id,
-          createdAt: sale.createdAt ?? new Date(),
-        } }, { upsert: true })
-      } else if (sale.creditDebtId === undefined) {
-        await cashMovementsCol.updateOne({ id: `SALE-${sale.id}` }, { $setOnInsert: {
-          id: `SALE-${sale.id}`,
-          date: sale.date ?? sale.sale_date,
-          account: 'cash',
-          type: 'sale_receipt',
-          amount: Number(sale.total ?? 0),
-          reference: sale.id,
-          createdAt: sale.createdAt ?? new Date(),
-        } }, { upsert: true })
+    if (context.role !== 'superadmin') {
+      for (const sale of sales) {
+        if (sale.serverOrderId !== undefined) continue
+        if (sale.paymentAmount !== undefined) {
+          await cashMovementsCol.updateOne({ id: `PAY-LEGACY-${sale.id}` }, { $setOnInsert: {
+            id: `PAY-LEGACY-${sale.id}`,
+            date: sale.date ?? sale.sale_date,
+            account: 'cash',
+            type: 'customer_receipt',
+            amount: Number(sale.paymentAmount ?? sale.total ?? 0),
+            reference: sale.id,
+            createdAt: sale.createdAt ?? new Date(),
+          } }, { upsert: true })
+        } else if (sale.creditDebtId === undefined) {
+          await cashMovementsCol.updateOne({ id: `SALE-${sale.id}` }, { $setOnInsert: {
+            id: `SALE-${sale.id}`,
+            date: sale.date ?? sale.sale_date,
+            account: 'cash',
+            type: 'sale_receipt',
+            amount: Number(sale.total ?? 0),
+            reference: sale.id,
+            createdAt: sale.createdAt ?? new Date(),
+          } }, { upsert: true })
+        }
       }
     }
     const pettyCash = await pettyCashCol.find({}).sort({ _id: -1 }).toArray()
@@ -75,9 +86,9 @@ export async function GET() {
     const purchases = await purchasesCol.find({}).sort({ date: -1, _id: -1 }).toArray()
     const expenses = await expensesCol.find({}).sort({ date: -1, _id: -1 }).toArray()
     const cashMovements = await cashMovementsCol.find({}).sort({ date: -1, _id: -1 }).toArray()
-    const financeSettings = await getCollection<any>('finance_settings')
+    const financeSettings = await collectionFor('finance_settings')
     const openingEquityId = 'opening-equity-adjustment'
-    if (sales.length || debts.length || pettyCash.length || debtPayments.length || purchases.length || expenses.length || cashMovements.length) {
+    if (context.includeLegacyRecords && (sales.length || debts.length || pettyCash.length || debtPayments.length || purchases.length || expenses.length || cashMovements.length)) {
       await financeSettings.updateOne(
         { id: openingEquityId },
         { $setOnInsert: {
@@ -89,7 +100,10 @@ export async function GET() {
         { upsert: true },
       )
     }
-    const openingEquity = await financeSettings.findOne({ id: openingEquityId })
+    const openingEquityRecords = context.role === 'superadmin'
+      ? await financeSettings.find({ id: openingEquityId }).toArray()
+      : [await financeSettings.findOne({ id: openingEquityId })]
+    const openingEquityAdjustment = openingEquityRecords.reduce((sum, entry) => sum + Number(entry?.amount ?? 0), 0)
     const accountBalances = { cash: 0, bank: 0, mobile_money: 0, other: 0 }
     for (const movement of cashMovements) {
       const account = movement.account as keyof typeof accountBalances
@@ -129,6 +143,9 @@ export async function GET() {
         amountPaid: Number(sale.amountPaid ?? sale.paymentAmount ?? (sale.creditDebtId ? 0 : sale.total ?? 0)),
         customerBalance: Number(sale.customerBalance ?? (sale.paymentAmount !== undefined ? 0 : sale.creditDebtId ? sale.total : 0)),
         creditDebtId: sale.creditDebtId,
+        serverId: sale.serverId,
+        serverName: sale.serverName,
+        serverOrderId: sale.serverOrderId,
       })),
       debts: debts.map((debt) => ({
         id: Number(debt.id),
@@ -199,7 +216,7 @@ export async function GET() {
         reference: movement.reference ?? '',
         user: movement.user ?? 'unknown',
       })),
-      openingEquityAdjustment: Number(openingEquity?.amount ?? 0),
+      openingEquityAdjustment,
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to load shop data.'

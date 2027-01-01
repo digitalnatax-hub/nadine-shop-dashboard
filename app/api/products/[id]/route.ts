@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
-export async function PATCH(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await ensureDatabaseSchema()
     const { id } = await params
-    const body = await _request.json()
-    const products = await getCollection<any>('products')
+    const body = await request.json()
+    const products = await getTenantCollection<any>(request, 'products')
     const product = await products.findOne({ id: Number(id) })
 
     if (!product) {
@@ -44,11 +45,11 @@ export async function PATCH(_request: Request, { params }: { params: Promise<{ i
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await ensureDatabaseSchema()
     const { id } = await params
-    const products = await getCollection<any>('products')
+    const products = await getTenantCollection<any>(request, 'products')
     const result = await products.deleteOne({ id: Number(id) })
 
     if (!result.deletedCount) {

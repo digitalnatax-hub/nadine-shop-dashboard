@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { randomUUID } from 'node:crypto'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 import { getPettyCashBalance, getPettyCashBalanceChange } from '@/lib/finance'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     await ensureDatabaseSchema()
-    const entries = await (await getCollection<any>('petty_cash')).find({}).sort({ date: 1, _id: 1 }).toArray()
+    const entries = await (await getTenantCollection<any>(request, 'petty_cash')).find({}).sort({ date: 1, _id: 1 }).toArray()
     let balance = 0
     const withBalances = entries.map((entry) => {
       balance += getPettyCashBalanceChange(entry)
@@ -53,8 +55,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: 'Select a valid account for this owner drawing.' }, { status: 400 })
     }
 
-    const pettyCash = await getCollection<any>('petty_cash')
-    const cashMovements = await getCollection<any>('cash_movements')
+    const pettyCash = await getTenantCollection<any>(request, 'petty_cash')
+    const cashMovements = await getTenantCollection<any>(request, 'cash_movements')
     if (type === 'owner_drawing' || type === 'transfer' || type === 'bank_transfer_in' || type === 'cash_transfer_in') {
       let availableBalance: number
       const sourceAccount = type === 'bank_transfer_in' ? 'bank' : type === 'cash_transfer_in' ? 'cash' : type === 'transfer' ? 'petty_cash' : paymentMethod
@@ -72,7 +74,7 @@ export async function POST(request: Request) {
       }
     }
 
-    const entry = { id: `PC-${Date.now().toString().slice(-8)}`, date, amount, reason, type, category, vatAmount, paymentMethod: ['transfer', 'owner_drawing'].includes(type) ? paymentMethod : 'petty_cash', reference: String(body.reference ?? '').trim(), user: String(body.user ?? 'unknown'), createdAt: new Date() }
+    const entry = { id: `PC-${randomUUID()}`, date, amount, reason, type, category, vatAmount, paymentMethod: ['transfer', 'owner_drawing'].includes(type) ? paymentMethod : 'petty_cash', reference: String(body.reference ?? '').trim(), user: String(body.user ?? 'unknown'), createdAt: new Date() }
     await pettyCash.insertOne(entry)
     if (['transfer', 'bank_transfer_in', 'cash_transfer_in'].includes(type)) {
       try {

@@ -1,15 +1,17 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { randomUUID } from 'node:crypto'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await ensureDatabaseSchema()
     const { id } = await params
     const body = await request.json()
-    const payments = await getCollection<any>('debt_payments')
+    const payments = await getTenantCollection<any>(request, 'debt_payments')
     const payment = await payments.findOne({ id })
     if (!payment) return NextResponse.json({ ok: false, error: 'Debt payment not found.' }, { status: 404 })
-    const debt = await (await getCollection<any>('debts')).findOne({ id: Number(payment.debtId) })
+    const debt = await (await getTenantCollection<any>(request, 'debts')).findOne({ id: Number(payment.debtId) })
     if (!debt) return NextResponse.json({ ok: false, error: 'Linked customer/supplier balance not found.' }, { status: 404 })
 
     const amount = Number(body.amount ?? payment.amount)
@@ -22,32 +24,38 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ ok: false, error: 'Payment amount or method is invalid for the linked outstanding balance.' }, { status: 400 })
     }
 
-    const debts = await getCollection<any>('debts')
+    const debts = await getTenantCollection<any>(request, 'debts')
     await debts.updateOne({ _id: debt._id }, { $set: { amount: balance, paidAmount, status: balance === 0 ? 'paid' : 'unpaid', paidAt: balance === 0 ? new Date() : null } })
     await payments.updateOne({ _id: payment._id }, { $set: { amount, paymentMethod, date, updatedAt: new Date() } })
 
     if (debt.kind === 'customer' && debt.saleId) {
-      await (await getCollection<any>('sales')).updateOne({ id: debt.saleId }, { $set: { paymentStatus: balance === 0 ? 'paid' : 'partial', amountPaid: paidAmount, customerBalance: balance } })
+      await (await getTenantCollection<any>(request, 'sales')).updateOne({ id: debt.saleId }, { $set: { paymentStatus: balance === 0 ? 'paid' : 'partial', amountPaid: paidAmount, customerBalance: balance } })
     }
     if (debt.kind === 'supplier' && debt.purchaseId) {
-      await (await getCollection<any>('inventory_purchases')).updateOne({ id: debt.purchaseId }, { $inc: { paidAmount: amount - previousAmount } })
+      await (await getTenantCollection<any>(request, 'inventory_purchases')).updateOne({ id: debt.purchaseId }, { $inc: { paidAmount: amount - previousAmount } })
     }
     if (debt.kind === 'supplier' && debt.expenseId) {
-      const expenses = await getCollection<any>('business_expenses')
+      const expenses = await getTenantCollection<any>(request, 'business_expenses')
       const expense = await expenses.findOne({ id: debt.expenseId })
       if (expense) {
         const updatedPaid = Number(expense.paidAmount ?? 0) + amount - previousAmount
         await expenses.updateOne({ _id: expense._id }, { $set: { paidAmount: updatedPaid, paymentStatus: updatedPaid >= Number(expense.total) ? 'paid' : updatedPaid > 0 ? 'partial' : 'unpaid' } })
       }
     }
+    if (debt.serverOrderId) {
+      await (await getTenantCollection<any>(request, 'server_orders')).updateOne(
+        { id: debt.serverOrderId },
+        { $set: { balance, paidAmount, paymentStatus: balance === 0 ? 'paid' : 'partial', updatedAt: new Date() } },
+      )
+    }
 
-    const pettyCash = await getCollection<any>('petty_cash')
-    const cashMovements = await getCollection<any>('cash_movements')
+    const pettyCash = await getTenantCollection<any>(request, 'petty_cash')
+    const cashMovements = await getTenantCollection<any>(request, 'cash_movements')
     await pettyCash.deleteOne({ reference: id })
     await cashMovements.deleteOne({ id: `PAY-${id}` })
     if (paymentMethod === 'petty_cash') {
       await pettyCash.insertOne({
-        id: `PC-${Date.now().toString().slice(-8)}`,
+        id: `PC-${randomUUID()}`,
         date,
         amount,
         reason: `${debt.kind === 'customer' ? 'Customer payment' : 'Supplier payment'}: ${debt.name}`,

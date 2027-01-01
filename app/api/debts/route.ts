@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { randomUUID } from 'node:crypto'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     await ensureDatabaseSchema()
-    const debts = await (await getCollection<any>('debts')).find({}).sort({ _id: -1 }).toArray()
+    const debts = await (await getTenantCollection<any>(request, 'debts')).find({}).sort({ _id: -1 }).toArray()
     return NextResponse.json({ ok: true, debts: debts.map((debt) => ({
       id: Number(debt.id),
       name: debt.name,
@@ -41,12 +43,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: 'At least one product is required for a credit sale.' }, { status: 400 })
     }
 
-    const debts = await getCollection<any>('debts')
+    const debts = await getTenantCollection<any>(request, 'debts')
     const last = await debts.find({}).sort({ id: -1 }).limit(1).next()
     const id = Number(last?.id ?? 0) + 1
 
     if (isSaleOnCredit) {
-      const products = await getCollection<any>('products')
+      const products = await getTenantCollection<any>(request, 'products')
       const items = []
       const reserved: { id: number; qty: number }[] = []
       try {
@@ -65,7 +67,7 @@ export async function POST(request: Request) {
         const vat = Boolean(body.vat)
         const amount = subtotal * (vat ? 1.18 : 1)
         const description = String(body.description ?? `Credit sale: ${items.map((item) => item.name).join(', ')}`).trim()
-        const saleId = `CR-${id}-${Date.now()}`
+        const saleId = `CR-${id}-${randomUUID()}`
         const date = new Date().toISOString().slice(0, 10)
         const profit = items.reduce((sum, item) => sum + (item.price - item.buy) * item.qty, 0)
         const sale = {
@@ -86,7 +88,7 @@ export async function POST(request: Request) {
           createdAt: new Date(),
         }
         const debt = { id, name, phone: body.phone ?? '', amount, original: amount, paidAmount: 0, kind: 'customer', due, status: 'unpaid', description, items, vat, saleId, createdAt: new Date() }
-        const sales = await getCollection<any>('sales')
+        const sales = await getTenantCollection<any>(request, 'sales')
         await sales.insertOne(sale)
         try {
           await debts.insertOne(debt)

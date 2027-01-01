@@ -1,14 +1,15 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { ensureDatabaseSchema } from '@/lib/db'
 import { getPettyCashBalance } from '@/lib/finance'
+import { getTenantCollection } from '@/lib/tenancy'
 
-async function changeLinkedBalance(entry: any, nextAmount: number, nextDate = entry.date) {
+async function changeLinkedBalance(request: Request, entry: any, nextAmount: number, nextDate = entry.date) {
   const oldAmount = Number(entry.amount ?? 0)
   const amountDelta = nextAmount - oldAmount
-  const debts = await getCollection<any>('debts')
+  const debts = await getTenantCollection<any>(request, 'debts')
 
   if (entry.type === 'customer_payment' || entry.type === 'supplier_payment') {
-    const payments = await getCollection<any>('debt_payments')
+    const payments = await getTenantCollection<any>(request, 'debt_payments')
     const payment = await payments.findOne({ id: entry.reference })
     if (!payment) throw new Error('The linked customer/supplier payment was not found.')
     const debt = await debts.findOne({ id: Number(payment.debtId) })
@@ -19,13 +20,19 @@ async function changeLinkedBalance(entry: any, nextAmount: number, nextDate = en
     await debts.updateOne({ _id: debt._id }, { $set: { amount: balance, paidAmount, status: balance === 0 ? 'paid' : 'unpaid', paidAt: balance === 0 ? new Date() : null } })
     await payments.updateOne({ _id: payment._id }, { $set: { amount: nextAmount, date: nextDate } })
     if (debt.kind === 'customer' && debt.saleId) {
-      await (await getCollection<any>('sales')).updateOne({ id: debt.saleId }, { $set: { paymentStatus: balance === 0 ? 'paid' : 'partial', amountPaid: paidAmount, customerBalance: balance } })
+      await (await getTenantCollection<any>(request, 'sales')).updateOne({ id: debt.saleId }, { $set: { paymentStatus: balance === 0 ? 'paid' : 'partial', amountPaid: paidAmount, customerBalance: balance } })
+    }
+    if (debt.serverOrderId) {
+      await (await getTenantCollection<any>(request, 'server_orders')).updateOne(
+        { id: debt.serverOrderId },
+        { $set: { balance, paidAmount, paymentStatus: balance === 0 ? 'paid' : 'partial', updatedAt: new Date() } },
+      )
     }
     if (debt.kind === 'supplier' && debt.purchaseId) {
-      await (await getCollection<any>('inventory_purchases')).updateOne({ id: debt.purchaseId }, { $inc: { paidAmount: amountDelta } })
+      await (await getTenantCollection<any>(request, 'inventory_purchases')).updateOne({ id: debt.purchaseId }, { $inc: { paidAmount: amountDelta } })
     }
     if (debt.kind === 'supplier' && debt.expenseId) {
-      const expenses = await getCollection<any>('business_expenses')
+      const expenses = await getTenantCollection<any>(request, 'business_expenses')
       const expense = await expenses.findOne({ id: debt.expenseId })
       if (expense) {
         const paid = Number(expense.paidAmount ?? 0) + amountDelta
@@ -37,7 +44,7 @@ async function changeLinkedBalance(entry: any, nextAmount: number, nextDate = en
   }
 
   if (entry.type === 'inventory_purchase_payment') {
-    const purchases = await getCollection<any>('inventory_purchases')
+    const purchases = await getTenantCollection<any>(request, 'inventory_purchases')
     const purchase = await purchases.findOne({ id: entry.reference })
     if (!purchase) throw new Error('The linked inventory purchase was not found.')
     const paid = Number(purchase.paidAmount ?? 0) + amountDelta
@@ -54,7 +61,7 @@ async function changeLinkedBalance(entry: any, nextAmount: number, nextDate = en
   }
 
   if (entry.type === 'business_expense_payment') {
-    const expenses = await getCollection<any>('business_expenses')
+    const expenses = await getTenantCollection<any>(request, 'business_expenses')
     const expense = await expenses.findOne({ id: entry.reference })
     if (!expense) throw new Error('The linked business expense was not found.')
     const paid = Number(expense.paidAmount ?? 0) + amountDelta
@@ -76,7 +83,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     await ensureDatabaseSchema()
     const { id } = await params
     const body = await request.json()
-    const entries = await getCollection<any>('petty_cash')
+    const entries = await getTenantCollection<any>(request, 'petty_cash')
     const entry = await entries.findOne({ id })
     if (!entry) return NextResponse.json({ ok: false, error: 'Petty-cash transaction not found.' }, { status: 404 })
     const amount = Number(body.amount ?? entry.amount)
@@ -89,7 +96,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
 
     if (['transfer', 'bank_transfer_in', 'cash_transfer_in'].includes(entry.type)) {
-      const cashMovements = await getCollection<any>('cash_movements')
+      const cashMovements = await getTenantCollection<any>(request, 'cash_movements')
       const movementId = `TRANSFER-${id}`
       const sourceAccount = entry.type === 'bank_transfer_in' ? 'bank' : entry.type === 'cash_transfer_in' ? 'cash' : 'petty_cash'
       let availableBalance: number
@@ -111,7 +118,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
     if (entry.type === 'owner_drawing') {
       const paymentMethod = entry.paymentMethod ?? 'petty_cash'
-      const cashMovements = await getCollection<any>('cash_movements')
+      const cashMovements = await getTenantCollection<any>(request, 'cash_movements')
       const movement = await cashMovements.findOne({ id: `DRAWING-${id}` })
       let availableBalance: number
       if (paymentMethod === 'petty_cash') {
@@ -132,7 +139,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
         await cashMovements.updateOne({ _id: movement._id }, { $set: { date, amount: -amount } })
       }
     }
-    await changeLinkedBalance(entry, amount, date)
+    await changeLinkedBalance(request, entry, amount, date)
     await entries.updateOne({ _id: entry._id }, { $set: { amount, reason, date, category, vatAmount } })
     return NextResponse.json({ ok: true })
   } catch (error) {
@@ -141,19 +148,19 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
 }
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await ensureDatabaseSchema()
     const { id } = await params
-    const entries = await getCollection<any>('petty_cash')
+    const entries = await getTenantCollection<any>(request, 'petty_cash')
     const entry = await entries.findOne({ id })
     if (!entry) return NextResponse.json({ ok: false, error: 'Petty-cash transaction not found.' }, { status: 404 })
-    await changeLinkedBalance(entry, 0)
+    await changeLinkedBalance(request, entry, 0)
     if (entry.type === 'transfer' || entry.type === 'bank_transfer_in' || entry.type === 'cash_transfer_in') {
-      await (await getCollection<any>('cash_movements')).deleteOne({ id: `TRANSFER-${id}` })
+      await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `TRANSFER-${id}` })
     }
     if (entry.type === 'owner_drawing') {
-      await (await getCollection<any>('cash_movements')).deleteOne({ id: `DRAWING-${id}` })
+      await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `DRAWING-${id}` })
     }
     await entries.deleteOne({ _id: entry._id })
     return NextResponse.json({ ok: true })

@@ -1,11 +1,18 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { randomUUID } from 'node:crypto'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
-export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await ensureDatabaseSchema()
     const debtId = Number((await params).id)
-    const debts = await getCollection<any>('debts')
+    const debts = await getTenantCollection<any>(request, 'debts')
+    const debt = await debts.findOne({ id: debtId })
+    if (!debt) return NextResponse.json({ ok: false, error: 'Debt record not found.' }, { status: 404 })
+    if (debt.serverOrderId) {
+      return NextResponse.json({ ok: false, error: 'Server order balances cannot be deleted; keep the linked payment history intact.' }, { status: 409 })
+    }
     const result = await debts.deleteOne({
       id: debtId,
       $or: [{ status: 'paid' }, { amount: { $lte: 0 } }],
@@ -31,12 +38,15 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     await ensureDatabaseSchema()
     debtId = Number((await params).id)
     const body = await request.json()
-    const debts = await getCollection<any>('debts')
+    const debts = await getTenantCollection<any>(request, 'debts')
     const debt = await debts.findOne({ id: debtId })
     if (!debt) return NextResponse.json({ ok: false, error: 'Debt record not found.' }, { status: 404 })
 
     const hasPaymentPayload = body.paymentMethod !== undefined || body.amount !== undefined && Object.prototype.hasOwnProperty.call(body, 'paymentMethod')
     if (!hasPaymentPayload) {
+      if (debt.serverOrderId) {
+        return NextResponse.json({ ok: false, error: 'Server order balances must be changed through a recorded payment.' }, { status: 409 })
+      }
       const updates: Record<string, any> = {}
       const name = String(body.name ?? debt.name ?? '').trim()
       const phone = String(body.phone ?? debt.phone ?? '').trim()
@@ -98,7 +108,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     })
     if (!updated.modifiedCount) throw new Error('Debt status changed while payment was being recorded.')
 
-    paymentId = `DP-${debtId}-${Date.now()}`
+    paymentId = `DP-${debtId}-${randomUUID()}`
     const payment = {
       id: paymentId,
       debtId,
@@ -110,10 +120,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       user: String(body.user ?? 'unknown'),
       createdAt: new Date(),
     }
-    await (await getCollection<any>('debt_payments')).insertOne(payment)
+    await (await getTenantCollection<any>(request, 'debt_payments')).insertOne(payment)
     if (paymentMethod === 'petty_cash') {
-      await (await getCollection<any>('petty_cash')).insertOne({
-        id: `PC-${Date.now().toString().slice(-8)}`,
+      await (await getTenantCollection<any>(request, 'petty_cash')).insertOne({
+        id: `PC-${randomUUID()}`,
         date: paidDate,
         amount: paymentAmount,
         reason: `${debt.kind === 'customer' ? 'Customer payment' : 'Supplier payment'}: ${debt.name}`,
@@ -126,7 +136,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       })
     } else {
       cashMovementId = `PAY-${paymentId}`
-      await (await getCollection<any>('cash_movements')).insertOne({
+      await (await getTenantCollection<any>(request, 'cash_movements')).insertOne({
         id: cashMovementId,
         date: paidDate,
         account: paymentMethod,
@@ -138,14 +148,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       })
     }
     if (debt.kind === 'customer' && debt.saleId) {
-      await (await getCollection<any>('sales')).updateOne({ id: debt.saleId }, { $set: {
+      await (await getTenantCollection<any>(request, 'sales')).updateOne({ id: debt.saleId }, { $set: {
         paymentStatus: remaining === 0 ? 'paid' : 'partial',
         amountPaid: paidAmount,
         customerBalance: remaining,
       } })
     }
     if (debt.kind === 'supplier' && debt.expenseId) {
-      const expenses = await getCollection<any>('business_expenses')
+      const expenses = await getTenantCollection<any>(request, 'business_expenses')
       linkedExpense = await expenses.findOne({ id: debt.expenseId })
       if (linkedExpense) {
         await expenses.updateOne({ id: debt.expenseId }, { $set: {
@@ -155,23 +165,29 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       }
     }
     if (debt.kind === 'supplier' && debt.purchaseId) {
-      const purchases = await getCollection<any>('inventory_purchases')
+      const purchases = await getTenantCollection<any>(request, 'inventory_purchases')
       linkedPurchase = await purchases.findOne({ id: debt.purchaseId })
       if (linkedPurchase) {
         await purchases.updateOne({ id: debt.purchaseId }, { $set: { paidAmount: Number(linkedPurchase.paidAmount ?? 0) + paymentAmount } })
       }
+    }
+    if (debt.serverOrderId) {
+      await (await getTenantCollection<any>(request, 'server_orders')).updateOne(
+        { id: debt.serverOrderId },
+        { $set: { balance: remaining, paidAmount, paymentStatus: remaining === 0 ? 'paid' : 'partial', updatedAt: new Date() } },
+      )
     }
 
     return NextResponse.json({ ok: true, payment, debt: { id: debtId, kind: debt.kind, amount: remaining, original: Number(debt.original || amountDue), paidAmount, status: remaining === 0 ? 'paid' : 'unpaid' } })
   } catch (error) {
     if (debtId !== undefined && claimedDebt) {
       try {
-        if (paymentId) await (await getCollection<any>('debt_payments')).deleteOne({ id: paymentId })
-        if (cashMovementId) await (await getCollection<any>('cash_movements')).deleteOne({ id: cashMovementId })
-        if (paymentId) await (await getCollection<any>('petty_cash')).deleteOne({ reference: paymentId })
-        if (linkedExpense) await (await getCollection<any>('business_expenses')).updateOne({ id: linkedExpense.id }, { $set: { paidAmount: linkedExpense.paidAmount, paymentStatus: linkedExpense.paymentStatus } })
-        if (linkedPurchase) await (await getCollection<any>('inventory_purchases')).updateOne({ id: linkedPurchase.id }, { $set: { paidAmount: linkedPurchase.paidAmount } })
-        await (await getCollection<any>('debts')).updateOne({ id: debtId }, { $set: {
+        if (paymentId) await (await getTenantCollection<any>(request, 'debt_payments')).deleteOne({ id: paymentId })
+        if (cashMovementId) await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: cashMovementId })
+        if (paymentId) await (await getTenantCollection<any>(request, 'petty_cash')).deleteOne({ reference: paymentId })
+        if (linkedExpense) await (await getTenantCollection<any>(request, 'business_expenses')).updateOne({ id: linkedExpense.id }, { $set: { paidAmount: linkedExpense.paidAmount, paymentStatus: linkedExpense.paymentStatus } })
+        if (linkedPurchase) await (await getTenantCollection<any>(request, 'inventory_purchases')).updateOne({ id: linkedPurchase.id }, { $set: { paidAmount: linkedPurchase.paidAmount } })
+        await (await getTenantCollection<any>(request, 'debts')).updateOne({ id: debtId }, { $set: {
           status: claimedDebt.status ?? 'unpaid',
           amount: claimedDebt.amount,
           paidAmount: claimedDebt.paidAmount ?? 0,

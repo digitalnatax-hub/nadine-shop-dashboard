@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server'
-import { ensureDatabaseSchema, getCollection } from '@/lib/db'
+import { randomUUID } from 'node:crypto'
+import { ensureDatabaseSchema } from '@/lib/db'
+import { getTenantCollection } from '@/lib/tenancy'
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     await ensureDatabaseSchema()
-    const sales = await (await getCollection<any>('sales')).find({}).sort({ _id: -1 }).toArray()
+    const sales = await (await getTenantCollection<any>(request, 'sales')).find({}).sort({ _id: -1 }).toArray()
     return NextResponse.json({ ok: true, sales: sales.map((sale) => ({
       id: sale.id,
       date: sale.date,
@@ -18,6 +20,9 @@ export async function GET() {
       amountPaid: Number(sale.amountPaid ?? sale.paymentAmount ?? (sale.creditDebtId ? 0 : sale.total ?? 0)),
       customerBalance: Number(sale.customerBalance ?? (sale.paymentAmount !== undefined ? 0 : sale.creditDebtId ? sale.total : 0)),
       creditDebtId: sale.creditDebtId,
+      serverId: sale.serverId,
+      serverName: sale.serverName,
+      serverOrderId: sale.serverOrderId,
     })) })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to fetch sales.'
@@ -29,7 +34,7 @@ export async function POST(request: Request) {
   try {
     await ensureDatabaseSchema()
     const body = await request.json()
-    const saleId = String(body.id ?? `NS-${Date.now()}`)
+    const saleId = `NS-${Date.now()}-${randomUUID().slice(0, 8)}`
     const saleDate = String(body.date ?? new Date().toISOString().slice(0, 10))
     const requestedItems = Array.isArray(body.items) ? body.items : []
     const vat = Boolean(body.vat)
@@ -38,8 +43,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: 'At least one product is required.' }, { status: 400 })
     }
 
-    const sales = await getCollection<any>('sales')
-    const products = await getCollection<any>('products')
+    const sales = await getTenantCollection<any>(request, 'sales')
+    const products = await getTenantCollection<any>(request, 'products')
     const items = []
     const reserved: { id: number; qty: number }[] = []
     let saleSaved = false
@@ -66,13 +71,13 @@ export async function POST(request: Request) {
       const sale = { id: saleId, date: saleDate, items, subtotal, total, vatRate: vat ? 0.18 : 0, vatAmount, profit, vat, paymentStatus: 'paid', amountPaid: total, customerBalance: 0, createdAt: new Date() }
       await sales.insertOne(sale)
       saleSaved = true
-      await (await getCollection<any>('cash_movements')).insertOne({ id: `SALE-${saleId}`, date: saleDate, account: 'cash', type: 'sale_receipt', amount: total, reference: saleId, createdAt: new Date() })
+      await (await getTenantCollection<any>(request, 'cash_movements')).insertOne({ id: `SALE-${saleId}`, date: saleDate, account: 'cash', type: 'sale_receipt', amount: total, reference: saleId, createdAt: new Date() })
 
       return NextResponse.json({ ok: true, sale: { id: saleId, date: saleDate, items, subtotal, total, vatAmount, vatRate: sale.vatRate, profit, vat, paymentStatus: 'paid', amountPaid: total, customerBalance: 0 } })
     } catch (error) {
       if (saleSaved) {
         await sales.deleteOne({ id: saleId })
-        await (await getCollection<any>('cash_movements')).deleteOne({ id: `SALE-${saleId}` })
+        await (await getTenantCollection<any>(request, 'cash_movements')).deleteOne({ id: `SALE-${saleId}` })
       }
       for (const item of reserved.reverse()) {
         await products.updateOne({ id: item.id }, { $inc: { stock: item.qty } })

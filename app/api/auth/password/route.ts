@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { ensureDatabaseSchema, getCollection } from '@/lib/db'
 import { readRequestSession } from '@/lib/session'
+import { hashPassword, verifyPassword } from '@/lib/password'
 
 export async function PATCH(request: Request) {
   const session = readRequestSession(request)
@@ -19,12 +20,12 @@ export async function PATCH(request: Request) {
     }
 
     const users = await getCollection<any>('users')
-    const user = await users.findOne({ username: session.username, role: session.role, password: currentPassword })
-    if (!user) {
+    const user = await users.findOne({ username: session.username, role: session.role })
+    if (!user || typeof user.password !== 'string' || !await verifyPassword(currentPassword, user.password)) {
       return NextResponse.json({ ok: false, error: 'Current password is incorrect.' }, { status: 401 })
     }
 
-    await users.updateOne({ _id: user._id }, { $set: { password: newPassword } })
+    await users.updateOne({ _id: user._id }, { $set: { password: await hashPassword(newPassword) } })
     return NextResponse.json({ ok: true })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to change password.'

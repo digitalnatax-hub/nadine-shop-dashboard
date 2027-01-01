@@ -63,6 +63,9 @@ type Sale = {
   paymentStatus?: 'unpaid' | 'partial' | 'paid' | 'payment'
   amountPaid?: number
   customerBalance?: number
+  serverId?: string
+  serverName?: string
+  serverOrderId?: string
 }
 
 type Debt = {
@@ -139,6 +142,44 @@ type UserRole = 'admin' | 'cashier' | 'superadmin'
 type AppUser = {
   username: string
   role: UserRole
+  businessName?: string
+  businessCategory?: 'Shop' | 'Bar/Restaurant'
+}
+
+type ManagedTenant = {
+  id: string
+  name: string
+  category: 'Shop' | 'Bar/Restaurant'
+  status: 'active' | 'suspended' | 'archived'
+}
+
+type ManagedUser = {
+  id: string
+  username: string
+  role: UserRole | null
+  status: 'active' | 'suspended' | 'archived'
+  tenantId: string | null
+}
+
+type ServerRecord = {
+  id: string
+  name: string
+  status: 'active' | 'inactive'
+  outstanding: number
+  orderCount: number
+}
+
+type ServerOrderRecord = {
+  id: string
+  serverId: string
+  serverName: string
+  date: string
+  items: { name: string; qty: number; unit: string }[]
+  total: number
+  paidAmount: number
+  balance: number
+  debtId?: number
+  paymentStatus: 'unpaid' | 'partial' | 'paid'
 }
 
 type SystemControl = {
@@ -151,7 +192,7 @@ type SystemSettings = {
   profilePicture: string | null
 }
 
-const DEFAULT_SYSTEM_NAME = "Nadine's Shop"
+const DEFAULT_SYSTEM_NAME = 'Mali Stock'
 const SystemNameContext = createContext(DEFAULT_SYSTEM_NAME)
 
 const DEFAULT_SYSTEM_CONTROL: SystemControl = {
@@ -402,7 +443,12 @@ export default function Page() {
   }, [sales, debts, pettyCash, products, purchases, accountBalances, businessExpenses, cashMovements, openingEquityAdjustment])
 
   const lowStock = products.filter((product) => product.stock <= product.min)
-  const displayName = currentUser?.username === 'admin' ? 'Nadine' : currentUser?.username ?? 'Nadine'
+  const displayName = currentUser?.role === 'superadmin'
+    ? currentUser.username
+    : currentUser?.businessName ?? currentUser?.username ?? "Nadine's Shop"
+  const activeBusinessName = currentUser?.role === 'superadmin'
+    ? systemName
+    : currentUser?.businessName ?? systemName
 
   useEffect(() => {
     void loadSystemSettings()
@@ -475,9 +521,14 @@ export default function Page() {
         return
       }
 
-      const role = (payload.user?.role ?? 'admin') as UserRole
+      const role = payload.user?.role as UserRole
       if (payload.systemControl) setSystemControl(payload.systemControl)
-      setCurrentUser({ username: payload.user.username, role })
+      setCurrentUser({
+        username: payload.user.username,
+        role,
+        businessName: payload.user.businessName,
+        businessCategory: payload.user.businessCategory,
+      })
       setLoggedIn(true)
       setGlobalNotice(payload.systemControl?.enabled ? payload.systemControl.message : null)
       await loadSystemSettings()
@@ -999,7 +1050,7 @@ export default function Page() {
   }
 
   return (
-    <SystemNameContext.Provider value={systemName}>
+    <SystemNameContext.Provider value={activeBusinessName}>
     <div className="app-shell">
       <aside className={mobileNav ? 'sidebar open' : 'sidebar'}>
         <div className="side-brand">
@@ -1007,50 +1058,82 @@ export default function Page() {
             <Package />
           </div>
           <div>
-            <strong>{systemName.toUpperCase()}</strong>
-            <span>SHOP MANAGEMENT</span>
+            <strong>{activeBusinessName.toUpperCase()}</strong>
+            <span>{currentUser?.businessCategory === 'Bar/Restaurant' ? 'BAR / RESTAURANT MANAGEMENT' : 'SHOP MANAGEMENT'}</span>
           </div>
         </div>
 
-        <div className="side-section">
-          <small>WORKSPACE</small>
-          {[
-            { label: 'Dashboard', icon: LayoutDashboard },
-            { label: 'Sales', icon: ShoppingCart },
-            { label: 'Inventory', icon: Boxes },
-            { label: 'Finances', icon: CircleDollarSign },
-            { label: 'Reports', icon: BarChart3 },
-          ].map(({ label, icon: Icon }) => (
-            <button
-              key={label}
-              className={page === label ? 'nav-item active' : 'nav-item'}
-              onClick={() => {
-                setPage(label)
-                setMobileNav(false)
-              }}
-            >
-              <Icon />
-              {label}
-              <ChevronRight className="nav-arrow" />
-            </button>
-          ))}
-        </div>
+        {currentUser?.role !== 'superadmin' && (
+          <>
+            <div className="side-section">
+              <small>WORKSPACE</small>
+              {[
+                { label: 'Dashboard', icon: LayoutDashboard },
+                { label: 'Sales', icon: ShoppingCart },
+                { label: 'Inventory', icon: Boxes },
+                { label: 'Finances', icon: CircleDollarSign },
+                { label: 'Reports', icon: BarChart3 },
+              ].map(({ label, icon: Icon }) => (
+                <button
+                  key={label}
+                  className={page === label ? 'nav-item active' : 'nav-item'}
+                  onClick={() => {
+                    setPage(label)
+                    setMobileNav(false)
+                  }}
+                >
+                  <Icon />
+                  {label}
+                  <ChevronRight className="nav-arrow" />
+                </button>
+              ))}
+            </div>
 
-        <div className="side-section">
-          <small>QUICK ACTIONS</small>
-          <button className="nav-item" onClick={() => setShowSale(true)}>
-            <Plus />
-            New sale
-          </button>
-          <button className="nav-item" onClick={() => setShowProduct(true)}>
-            <Package />
-            Add product
-          </button>
-        </div>
+            <div className="side-section">
+              <small>QUICK ACTIONS</small>
+              <button className="nav-item" onClick={() => setShowSale(true)}>
+                <Plus />
+                New sale
+              </button>
+              <button className="nav-item" onClick={() => setShowProduct(true)}>
+                <Package />
+                Add product
+              </button>
+            </div>
+
+            {currentUser?.role === 'admin' && currentUser.businessCategory === 'Bar/Restaurant' && (
+              <div className="side-section">
+                <small>OPERATIONS</small>
+                <button
+                  className={page === 'Servers' ? 'nav-item active' : 'nav-item'}
+                  onClick={() => {
+                    setPage('Servers')
+                    setMobileNav(false)
+                  }}
+                >
+                  <Users />
+                  Servers
+                  <ChevronRight className="nav-arrow" />
+                </button>
+              </div>
+            )}
+          </>
+        )}
 
         {currentUser?.role === 'superadmin' && (
           <div className="side-section">
             <small>SYSTEM</small>
+            <button
+              className={page === 'Add users' ? 'nav-item active' : 'nav-item'}
+              onClick={() => {
+                setPage('Add users')
+                setMobileNav(false)
+              }}
+            >
+              <Users />
+              Add users
+              <ChevronRight className="nav-arrow" />
+            </button>
             <button
               className={page === 'Settings' ? 'nav-item active' : 'nav-item'}
               onClick={() => {
@@ -1064,7 +1147,6 @@ export default function Page() {
             </button>
           </div>
         )}
-
         <div className="sidebar-footer">
           <button className="nav-item" onClick={() => void loadData()}>
             <RefreshCw />
@@ -1175,6 +1257,14 @@ export default function Page() {
                 onChangePassword={() => setShowPassword(true)}
               />
             </>
+          )}
+          {page === 'Add users' && currentUser?.role === 'superadmin' && <ClientManagementPage />}
+          {page === 'Servers' && currentUser?.role === 'admin' && currentUser.businessCategory === 'Bar/Restaurant' && (
+            <ServerManagementPage
+              products={products}
+              username={currentUser.username}
+              onRefreshData={loadData}
+            />
           )}
         </main>
       </div>
@@ -1310,6 +1400,564 @@ export default function Page() {
       {deleteConfirmation && <DeleteConfirmationModal message={deleteConfirmation} onCancel={() => resolveDeleteConfirmation(false)} onConfirm={() => resolveDeleteConfirmation(true)} />}
     </div>
     </SystemNameContext.Provider>
+  )
+}
+
+function ClientManagementPage() {
+  const [tenants, setTenants] = useState<ManagedTenant[]>([])
+  const [users, setUsers] = useState<ManagedUser[]>([])
+  const [migration, setMigration] = useState<{ complete: boolean; counts: { records: Record<string, number>; unassignedUsers: number } } | null>(null)
+  const [tenantDrafts, setTenantDrafts] = useState<Record<string, { name: string; category: 'Shop' | 'Bar/Restaurant' }>>({})
+  const [userDrafts, setUserDrafts] = useState<Record<string, { username: string; role: UserRole | ''; status: string; password: string }>>({})
+  const [newClient, setNewClient] = useState({ name: '', category: 'Shop', username: '', password: '' })
+  const [loading, setLoading] = useState(true)
+  const [working, setWorking] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const response = await fetch('/api/admin/tenants', { cache: 'no-store' })
+      const payload = await response.json()
+      if (!response.ok || !payload.ok) throw new Error(payload.error ?? 'Unable to load clients.')
+
+      const nextTenants = payload.tenants as ManagedTenant[]
+      const nextUsers = payload.users as ManagedUser[]
+      setTenants(nextTenants)
+      setUsers(nextUsers)
+      setMigration(payload.migration)
+      setTenantDrafts(Object.fromEntries(nextTenants.map((tenant) => [tenant.id, {
+        name: tenant.name,
+        category: tenant.category,
+      }])))
+      setUserDrafts(Object.fromEntries(nextUsers.map((user) => [user.username, {
+        username: user.username,
+        role: user.role ?? '',
+        status: user.status,
+        password: '',
+      }])))
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load clients.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  const sendRequest = async (path: string, method: string, body?: Record<string, unknown>) => {
+    const response = await fetch(path, {
+      method,
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    const payload = await response.json()
+    if (!response.ok || !payload.ok) throw new Error(payload.error ?? 'The request could not be completed.')
+    return payload
+  }
+
+  const createClient = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    setWorking('create')
+    try {
+      await sendRequest('/api/admin/tenants', 'POST', newClient)
+      setNewClient({ name: '', category: 'Shop', username: '', password: '' })
+      setNotice('Client and administrator account created.')
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to create client.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const saveTenant = async (tenant: ManagedTenant) => {
+    const draft = tenantDrafts[tenant.id]
+    if (!draft) return
+    setWorking(tenant.id)
+    setError('')
+    setNotice('')
+    try {
+      await sendRequest(`/api/admin/tenants/${encodeURIComponent(tenant.id)}`, 'PATCH', draft)
+      setNotice(`${tenant.name} updated.`)
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to update client.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const setTenantStatus = async (tenant: ManagedTenant, status: string) => {
+    const action = status === 'archived' ? 'Archive' : status === 'suspended' ? 'Suspend' : 'Activate'
+    if (!window.confirm(`${action} ${tenant.name}? Its records will be preserved.`)) return
+    setWorking(tenant.id)
+    setError('')
+    setNotice('')
+    try {
+      await sendRequest(`/api/admin/tenants/${encodeURIComponent(tenant.id)}`, 'PATCH', { status })
+      setNotice(`${tenant.name} is now ${status}.`)
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to change client status.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const saveUser = async (user: ManagedUser) => {
+    const draft = userDrafts[user.username]
+    if (!draft) return
+    setWorking(user.id)
+    setError('')
+    setNotice('')
+    try {
+      const updates: Record<string, unknown> = {
+        username: draft.username,
+        status: draft.status,
+      }
+      if (draft.role) updates.role = draft.role
+      if (draft.password) updates.password = draft.password
+      await sendRequest(`/api/admin/users/${encodeURIComponent(user.username)}`, 'PATCH', updates)
+      setNotice(`${user.username} updated.`)
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to update user.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const archiveUser = async (user: ManagedUser) => {
+    if (!window.confirm(`Archive ${user.username}? Their account will be disabled, but their records will remain.`)) return
+    setWorking(user.id)
+    setError('')
+    setNotice('')
+    try {
+      await sendRequest(`/api/admin/users/${encodeURIComponent(user.username)}`, 'DELETE')
+      setNotice(`${user.username} archived.`)
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to archive user.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const migrateLegacy = async () => {
+    const outstanding = Object.entries(migration?.counts.records ?? {})
+      .filter(([, count]) => count > 0)
+      .map(([name, count]) => `${name}: ${count}`)
+      .join('\n')
+    const userCount = migration?.counts.unassignedUsers ?? 0
+    const summary = [outstanding, userCount ? `unassigned user accounts: ${userCount}` : 'unassigned user accounts: 0'].join('\n')
+    if (!window.confirm(`Assign these existing records and accounts to Nadine's Shop? This only adds tenant ownership; it does not delete or rewrite business records. Accounts without a role will remain unassigned.\n\n${summary}`)) return
+
+    setWorking('migration')
+    setError('')
+    setNotice('')
+    try {
+      const payload = await sendRequest('/api/admin/tenants/migration', 'POST', { confirm: 'assign-nadine-legacy-records' })
+      const assigned = Object.values(payload.assigned as Record<string, number>).reduce((sum, count) => sum + count, 0)
+      setNotice(`Legacy ownership assigned to Nadine. ${assigned} records/accounts updated.`)
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to migrate legacy records.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const usersByTenant = new Map<string, ManagedUser[]>()
+  for (const user of users) {
+    if (!user.tenantId) continue
+    usersByTenant.set(user.tenantId, [...(usersByTenant.get(user.tenantId) ?? []), user])
+  }
+  const mutableUsers = users.filter((user) => user.role !== 'superadmin')
+
+  return (
+    <>
+      <Header title="Clients & users" subtitle="Create client workspaces and control account access." />
+      {error ? <div className="error-text admin-feedback" role="alert">{error}</div> : null}
+      {notice ? <div className="admin-success" role="status">{notice}</div> : null}
+
+      {!migration?.complete && (
+        <section className="panel migration-card">
+          <div className="panel-head">
+            <div>
+              <h2>Preserve and assign Nadine's existing data</h2>
+              <p>Review the exact legacy record counts before the one-time ownership assignment.</p>
+            </div>
+            <span className="badge warning">Action required</span>
+          </div>
+          {loading ? <p>Checking the database…</p> : (
+            <>
+              <div className="migration-counts">
+                {Object.entries(migration?.counts.records ?? {}).filter(([, count]) => count > 0).map(([collection, count]) => (
+                  <span key={collection}><strong>{count}</strong> {collection.replaceAll('_', ' ')}</span>
+                ))}
+                <span><strong>{migration?.counts.unassignedUsers ?? 0}</strong> legacy accounts</span>
+              </div>
+              <p className="muted-copy">This assigns missing tenant ownership only. It keeps every account and transaction, and does not grant a role to the unassigned account.</p>
+              <button className="primary-btn" disabled={working === 'migration'} onClick={() => void migrateLegacy()}>
+                {working === 'migration' ? 'Assigning…' : "Assign existing records to Nadine"}
+              </button>
+            </>
+          )}
+        </section>
+      )}
+
+      <section className="panel client-create-panel">
+        <div className="panel-head">
+          <div>
+            <h2>Add a client</h2>
+            <p>Create a business workspace and its first administrator login.</p>
+          </div>
+          <span className="stat-icon teal"><Plus /></span>
+        </div>
+        <form className="form-grid" onSubmit={(event) => void createClient(event)}>
+          <label>Business / client name<input value={newClient.name} onChange={(event) => setNewClient({ ...newClient, name: event.target.value })} required maxLength={80} /></label>
+          <label>Business category
+            <select value={newClient.category} onChange={(event) => setNewClient({ ...newClient, category: event.target.value })}>
+              <option>Shop</option><option>Bar/Restaurant</option>
+            </select>
+          </label>
+          <label>Administrator username<input value={newClient.username} onChange={(event) => setNewClient({ ...newClient, username: event.target.value })} required minLength={3} maxLength={32} /></label>
+          <label>Temporary password<input type="password" value={newClient.password} onChange={(event) => setNewClient({ ...newClient, password: event.target.value })} required minLength={8} maxLength={128} /></label>
+          <div className="admin-form-actions">
+            <button className="primary-btn" type="submit" disabled={working === 'create' || !migration?.complete}>
+              {working === 'create' ? 'Creating…' : 'Create client'} <Plus />
+            </button>
+            {!migration?.complete ? <span>Complete the Nadine data assignment first.</span> : null}
+          </div>
+        </form>
+      </section>
+
+      <section className="panel client-list-panel">
+        <div className="panel-head">
+          <div><h2>Client workspaces</h2><p>Suspended and archived clients retain all of their records.</p></div>
+          <span className="count-badge teal-bg">{tenants.length} clients</span>
+        </div>
+        {loading ? <p>Loading clients…</p> : tenants.length ? tenants.map((tenant) => {
+          const draft = tenantDrafts[tenant.id] ?? { name: tenant.name, category: tenant.category }
+          const clientUsers = usersByTenant.get(tenant.id) ?? []
+          return (
+            <div className="managed-client-row" key={tenant.id}>
+              <div className="managed-client-fields">
+                <label>Business name<input value={draft.name} onChange={(event) => setTenantDrafts({ ...tenantDrafts, [tenant.id]: { ...draft, name: event.target.value } })} /></label>
+                <label>Category<select value={draft.category} onChange={(event) => setTenantDrafts({ ...tenantDrafts, [tenant.id]: { ...draft, category: event.target.value as ManagedTenant['category'] } })}><option>Shop</option><option>Bar/Restaurant</option></select></label>
+              </div>
+              <div className="managed-client-meta">
+                <span className={`badge ${tenant.status === 'active' ? 'success' : 'warning'}`}>{tenant.status}</span>
+                <small>{clientUsers.length ? clientUsers.map((user) => user.username).join(', ') : 'No assigned users'}</small>
+              </div>
+              <div className="managed-actions">
+                <button className="outline-btn" onClick={() => void saveTenant(tenant)} disabled={working === tenant.id}>Save</button>
+                <select aria-label={`Set ${tenant.name} status`} value={tenant.status} onChange={(event) => void setTenantStatus(tenant, event.target.value)} disabled={working === tenant.id}>
+                  <option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option>
+                </select>
+              </div>
+            </div>
+          )
+        }) : <div className="empty-state">No client workspaces yet.</div>}
+      </section>
+
+      <section className="panel user-management-panel">
+        <div className="panel-head">
+          <div><h2>System users</h2><p>Assign roles, update logins, and suspend or archive accounts.</p></div>
+          <span className="count-badge teal-bg">{users.length} accounts</span>
+        </div>
+        {loading ? <p>Loading accounts…</p> : users.map((user) => {
+          const draft = userDrafts[user.username] ?? { username: user.username, role: user.role ?? '', status: user.status, password: '' }
+          if (user.role === 'superadmin') {
+            return <div className="managed-user-row is-platform-user" key={user.id}><strong>{user.username}</strong><span>Super Administrator</span><span>Platform account</span></div>
+          }
+          const tenantName = tenants.find((tenant) => tenant.id === user.tenantId)?.name ?? (user.tenantId ? 'Assigned client' : 'Unassigned')
+          return (
+            <div className="managed-user-row" key={user.id}>
+              <label>Username<input value={draft.username} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, username: event.target.value } })} /></label>
+              <label>Role<select value={draft.role} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, role: event.target.value as UserRole | '' } })}><option value="">Needs role assignment</option><option value="admin">Administrator</option><option value="cashier">Cashier</option></select></label>
+              <label>Account status<select value={draft.status} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, status: event.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option></select></label>
+              <label>New password<input type="password" placeholder="Leave blank to keep" value={draft.password} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, password: event.target.value } })} /></label>
+              <span className="managed-user-tenant">{tenantName}{!user.role ? ' · role required' : ''}</span>
+              <div className="managed-actions">
+                <button className="outline-btn" onClick={() => void saveUser(user)} disabled={working === user.id}>Save user</button>
+                <button className="outline-btn danger-outline" onClick={() => void archiveUser(user)} disabled={working === user.id}>Archive</button>
+              </div>
+            </div>
+          )
+        })}
+        {!mutableUsers.length && !loading ? <div className="empty-state">No client accounts yet.</div> : null}
+      </section>
+    </>
+  )
+}
+
+function ServerManagementPage({
+  products,
+  username,
+  onRefreshData,
+}: {
+  products: Product[]
+  username: string
+  onRefreshData: () => Promise<void>
+}) {
+  const [servers, setServers] = useState<ServerRecord[]>([])
+  const [orders, setOrders] = useState<ServerOrderRecord[]>([])
+  const [serverName, setServerName] = useState('')
+  const [serverId, setServerId] = useState('')
+  const [productId, setProductId] = useState('')
+  const [quantity, setQuantity] = useState('1')
+  const [orderItems, setOrderItems] = useState<{ productId: number; qty: number }[]>([])
+  const [paidAmount, setPaidAmount] = useState('0')
+  const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [vat, setVat] = useState(false)
+  const [paymentDrafts, setPaymentDrafts] = useState<Record<string, { amount: string; method: string }>>({})
+  const [loading, setLoading] = useState(true)
+  const [working, setWorking] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [serverResponse, orderResponse] = await Promise.all([
+        fetch('/api/servers', { cache: 'no-store' }),
+        fetch('/api/server-orders', { cache: 'no-store' }),
+      ])
+      const [serverPayload, orderPayload] = await Promise.all([serverResponse.json(), orderResponse.json()])
+      if (!serverResponse.ok || !serverPayload.ok) throw new Error(serverPayload.error ?? 'Unable to load servers.')
+      if (!orderResponse.ok || !orderPayload.ok) throw new Error(orderPayload.error ?? 'Unable to load server orders.')
+      setServers(serverPayload.servers)
+      setOrders(orderPayload.orders)
+      setServerId((current) => current || serverPayload.servers.find((server: ServerRecord) => server.status === 'active')?.id || '')
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load server data.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  const addServer = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setWorking('server')
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch('/api/servers', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: serverName }),
+      })
+      const payload = await response.json()
+      if (!response.ok || !payload.ok) throw new Error(payload.error ?? 'Unable to add server.')
+      setServerName('')
+      setNotice(`${payload.server.name} added to your server list.`)
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to add server.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const toggleServer = async (server: ServerRecord) => {
+    setWorking(server.id)
+    setError('')
+    try {
+      const response = await fetch(`/api/servers/${encodeURIComponent(server.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: server.status === 'active' ? 'inactive' : 'active' }),
+      })
+      const payload = await response.json()
+      if (!response.ok || !payload.ok) throw new Error(payload.error ?? 'Unable to update server.')
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to update server.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const addOrderItem = () => {
+    const id = Number(productId)
+    const qty = Number(quantity)
+    const product = products.find((entry) => entry.id === id)
+    if (!product || !Number.isFinite(qty) || qty <= 0 || qty > product.stock) {
+      setError('Choose an available product and a valid quantity no greater than its current stock.')
+      return
+    }
+    setError('')
+    setOrderItems((current) => {
+      const existing = current.find((item) => item.productId === id)
+      return existing
+        ? current.map((item) => item.productId === id ? { ...item, qty: item.qty + qty } : item)
+        : [...current, { productId: id, qty }]
+    })
+  }
+
+  const orderTotal = orderItems.reduce((sum, item) => {
+    const product = products.find((entry) => entry.id === item.productId)
+    return sum + Number(product?.sell ?? 0) * item.qty
+  }, 0) * (vat ? 1.18 : 1)
+  const roundedOrderTotal = Math.round(orderTotal)
+
+  const recordOrder = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setWorking('order')
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch('/api/server-orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          serverId,
+          items: orderItems,
+          paidAmount: Number(paidAmount),
+          paymentMethod,
+          vat,
+          user: username,
+        }),
+      })
+      const payload = await response.json()
+      if (!response.ok || !payload.ok) throw new Error(payload.error ?? 'Unable to record server order.')
+      setOrderItems([])
+      setPaidAmount('0')
+      setNotice(`Order recorded for ${payload.order.serverName}; stock and sales have been updated.`)
+      await Promise.all([refresh(), onRefreshData()])
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to record server order.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const recordPayment = async (order: ServerOrderRecord) => {
+    if (!order.debtId) return
+    const draft = paymentDrafts[order.id] ?? { amount: String(order.balance), method: 'cash' }
+    setWorking(order.id)
+    setError('')
+    setNotice('')
+    try {
+      const response = await fetch(`/api/debts/${encodeURIComponent(String(order.debtId))}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: Number(draft.amount), paymentMethod: draft.method, user: username }),
+      })
+      const payload = await response.json()
+      if (!response.ok || !payload.ok) throw new Error(payload.error ?? 'Unable to record payment.')
+      setPaymentDrafts((current) => ({
+        ...current,
+        [order.id]: { ...draft, amount: String(payload.debt.amount) },
+      }))
+      setNotice(`Payment recorded for ${order.serverName}.`)
+      await Promise.all([refresh(), onRefreshData()])
+    } catch (paymentError) {
+      setError(paymentError instanceof Error ? paymentError.message : 'Unable to record payment.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  return (
+    <>
+      <Header title="Servers" subtitle="Record each server's order, receive payments, and track their outstanding balances." />
+      {error ? <div className="error-text admin-feedback" role="alert">{error}</div> : null}
+      {notice ? <div className="admin-success" role="status">{notice}</div> : null}
+
+      <section className="server-workspace-grid">
+        <div className="panel">
+          <div className="panel-head"><div><h2>Server roster</h2><p>Manage the team serving your customers.</p></div><Users /></div>
+          <form className="server-add-form" onSubmit={(event) => void addServer(event)}>
+            <input value={serverName} onChange={(event) => setServerName(event.target.value)} placeholder="Server name" required maxLength={80} />
+            <button className="primary-btn" type="submit" disabled={working === 'server'}>{working === 'server' ? 'Adding…' : 'Add server'} <Plus /></button>
+          </form>
+          {loading ? <p>Loading servers…</p> : servers.length ? servers.map((server) => (
+            <div className="server-roster-row" key={server.id}>
+              <div className="server-avatar">{server.name.slice(0, 1).toUpperCase()}</div>
+              <div className="server-roster-info"><strong>{server.name}</strong><small>{server.orderCount} orders · outstanding {money(server.outstanding)}</small></div>
+              <span className={`badge ${server.status === 'active' ? 'success' : 'warning'}`}>{server.status}</span>
+              <button className="text-btn" onClick={() => void toggleServer(server)} disabled={working === server.id}>{server.status === 'active' ? 'Deactivate' : 'Activate'}</button>
+            </div>
+          )) : <div className="empty-state">Add your first server to start recording orders.</div>}
+        </div>
+
+        <div className="panel">
+          <div className="panel-head"><div><h2>Record an order</h2><p>Stock is reduced as soon as the order is saved.</p></div><span className="stat-icon teal"><ShoppingCart /></span></div>
+          <form onSubmit={(event) => void recordOrder(event)}>
+            <div className="form-grid">
+              <label>Server<select value={serverId} onChange={(event) => setServerId(event.target.value)} required><option value="">Choose server</option>{servers.filter((server) => server.status === 'active').map((server) => <option key={server.id} value={server.id}>{server.name}</option>)}</select></label>
+              <label>Product<select value={productId} onChange={(event) => setProductId(event.target.value)}><option value="">Choose product</option>{products.filter((product) => product.stock > 0).map((product) => <option key={product.id} value={product.id}>{product.name} · {product.stock} {product.unit}</option>)}</select></label>
+              <label>Quantity<input type="number" min="0.01" step="0.01" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
+              <div className="server-add-item"><button className="outline-btn" type="button" onClick={addOrderItem}>Add product to order <Plus /></button></div>
+            </div>
+            {orderItems.length ? (
+              <div className="server-order-draft">
+                {orderItems.map((item) => {
+                  const product = products.find((entry) => entry.id === item.productId)
+                  return <div key={item.productId}><span>{product?.name} · {item.qty} {product?.unit}</span><strong>{money(Number(product?.sell ?? 0) * item.qty)}</strong><button type="button" aria-label={`Remove ${product?.name}`} onClick={() => setOrderItems((current) => current.filter((entry) => entry.productId !== item.productId))}><X /></button></div>
+                })}
+                <label className="server-vat-toggle"><input type="checkbox" checked={vat} onChange={(event) => setVat(event.target.checked)} /> Apply VAT (18%)</label>
+                <div className="server-order-total"><span>Order total</span><strong>{money(roundedOrderTotal)}</strong></div>
+              </div>
+            ) : <p className="muted-copy">Add the products and quantities delivered by this server.</p>}
+            <div className="server-payment-inputs">
+              <label>Payment received<input type="number" min="0" step="1" max={roundedOrderTotal} value={paidAmount} onChange={(event) => setPaidAmount(event.target.value)} /></label>
+              <label>Received into<select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value)}><option value="cash">Main cash</option><option value="petty_cash">Petty cash</option><option value="bank">Bank</option><option value="mobile_money">Mobile Money</option><option value="other">Other</option></select></label>
+            </div>
+            <button className="primary-btn full" type="submit" disabled={!serverId || !orderItems.length || working === 'order'}>
+              {working === 'order' ? 'Recording order…' : 'Record order'} <Check />
+            </button>
+          </form>
+          <p className="server-accounting-note">Unpaid balances remain on the server account. Only money actually received is added to cash or bank balances.</p>
+        </div>
+      </section>
+
+      <section className="panel server-orders-panel">
+        <div className="panel-head"><div><h2>Recent server orders</h2><p>Each order is included in sales and profit reporting.</p></div><span className="count-badge teal-bg">{orders.length} orders</span></div>
+        <div className="table-panel">
+          <table>
+            <thead><tr><th>Date</th><th>Server</th><th>Order</th><th>Total</th><th>Received</th><th>Balance</th><th>Payment</th></tr></thead>
+            <tbody>
+              {orders.map((order) => {
+                const draft = paymentDrafts[order.id] ?? { amount: String(order.balance), method: 'cash' }
+                return (
+                  <tr key={order.id}>
+                    <td>{new Date(`${order.date}T12:00:00`).toLocaleDateString('en-CA')}</td>
+                    <td><strong>{order.serverName}</strong></td>
+                    <td>{order.items.map((item) => `${item.qty} ${item.unit} ${item.name}`).join(', ')}</td>
+                    <td>{money(order.total)}</td>
+                    <td>{money(order.paidAmount)}</td>
+                    <td className={order.balance > 0 ? 'negative' : 'positive'}>{money(order.balance)}</td>
+                    <td>{order.balance > 0 && order.debtId ? (
+                      <div className="server-payment-cell">
+                        <input aria-label={`Payment amount for ${order.serverName}`} type="number" min="1" step="1" max={order.balance} value={draft.amount} onChange={(event) => setPaymentDrafts({ ...paymentDrafts, [order.id]: { ...draft, amount: event.target.value } })} />
+                        <select aria-label="Payment account" value={draft.method} onChange={(event) => setPaymentDrafts({ ...paymentDrafts, [order.id]: { ...draft, method: event.target.value } })}><option value="cash">Cash</option><option value="petty_cash">Petty cash</option><option value="bank">Bank</option><option value="mobile_money">Mobile money</option><option value="other">Other</option></select>
+                        <button className="outline-btn" onClick={() => void recordPayment(order)} disabled={working === order.id}>Pay</button>
+                      </div>
+                    ) : <span className="badge success">{order.paymentStatus}</span>}</td>
+                  </tr>
+                )
+              })}
+              {!orders.length && !loading ? <tr><td colSpan={7}>No server orders have been recorded.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </>
   )
 }
 
@@ -1818,7 +2466,7 @@ function Dashboard({ totals, lowStock, sales, products, pettyCash, purchases, ex
   )
 }
 
-function SuperAdminDashboard({ totals, lowStock, sales, products, pettyCash, purchases, expenses, debts, debtPayments, cashMovements, setShowSale, userName = 'Nadine', systemControl, onUpdateSystemControl, onBroadcast }: any) {
+function SuperAdminDashboard({ totals, lowStock, sales, products, pettyCash, purchases, expenses, debts, debtPayments, cashMovements, userName = 'Nadine', systemControl, onUpdateSystemControl, onBroadcast }: any) {
   const [greeting, setGreeting] = useState('Good morning')
   const [draftMessage, setDraftMessage] = useState(systemControl?.message ?? DEFAULT_SYSTEM_CONTROL.message)
 
@@ -1854,7 +2502,7 @@ function SuperAdminDashboard({ totals, lowStock, sales, products, pettyCash, pur
 
   return (
     <>
-      <Header title={`${greeting}, ${userName}`} subtitle="System controls and visibility settings." action="New sale" onAction={() => setShowSale(true)} />
+      <Header title={`${greeting}, ${userName}`} subtitle="System-wide performance and visibility settings." />
 
       <div className="superadmin-banner">
         <div>
@@ -2065,19 +2713,19 @@ function SalesPage({ sales, products, setShowSale, setReceipt, setEditingSale, d
                   <strong>{money(entry.total)}</strong>
                 </td>
                 <td className="green-text">+{money(entry.profit)}</td>
-                <td><span className="badge success"><Check />{entry.paymentStatus === 'payment' ? 'Legacy payment' : entry.creditDebtId ? entry.paymentStatus === 'paid' ? 'Credit paid' : entry.paymentStatus === 'partial' ? 'Part paid' : 'Credit sale' : 'Cash'}</span></td>
+                <td><span className="badge success"><Check />{entry.serverOrderId ? `Server order · ${entry.serverName ?? ''}` : entry.paymentStatus === 'payment' ? 'Legacy payment' : entry.creditDebtId ? entry.paymentStatus === 'paid' ? 'Credit paid' : entry.paymentStatus === 'partial' ? 'Part paid' : 'Credit sale' : 'Cash'}</span></td>
                 <td>
                   <button className="icon-btn" onClick={() => setReceipt(entry)}>
                     <FileText />
                   </button>
-                  {!entry.creditDebtId && <button className="icon-btn" title="Edit sale" onClick={() => setEditingSale({
+                  {!entry.creditDebtId && !entry.serverOrderId && <button className="icon-btn" title="Edit sale" onClick={() => setEditingSale({
                     ...entry,
                     items: entry.items.map((item) => ({
                       ...item,
                       productId: item.productId ?? products.find((product: Product) => product.name === item.name)?.id,
                     })),
                   })}><Pencil /></button>}
-                  <button className="icon-btn danger-icon" title={entry.creditDebtId ? 'Reverse debt payment' : 'Delete sale'} onClick={() => void deleteSale(entry)}><Trash2 /></button>
+                  {!entry.serverOrderId && <button className="icon-btn danger-icon" title={entry.creditDebtId ? 'Reverse debt payment' : 'Delete sale'} onClick={() => void deleteSale(entry)}><Trash2 /></button>}
                 </td>
               </tr>
             ))}

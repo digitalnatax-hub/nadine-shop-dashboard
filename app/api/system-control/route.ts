@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { getCollection } from '@/lib/db'
-import { readRequestSession } from '@/lib/session'
+import { isSuperadmin } from '@/lib/tenancy'
 
 type SystemControl = {
   enabled: boolean
@@ -33,7 +33,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  if (readRequestSession(request)?.role !== 'superadmin') {
+  if (!await isSuperadmin(request)) {
     return NextResponse.json({ ok: false, error: 'Superadmin access required.' }, { status: 403 })
   }
 
