@@ -6,6 +6,13 @@ import { getLegacyMigrationCounts, isSuperadmin } from '@/lib/tenancy'
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9._-]{3,32}$/
 const TENANT_CATEGORIES = ['Shop', 'Bar/Restaurant']
+const LEGACY_NADINE = {
+  id: 'nadine',
+  name: "Nadine's Shop",
+  category: 'Shop',
+  status: 'active',
+  legacy: true,
+}
 
 async function migrationComplete() {
   const tenants = await getCollection<any>('tenants')
@@ -29,16 +36,17 @@ export async function GET(request: Request) {
       getLegacyMigrationCounts(),
     ])
     const nadine = tenants.find((tenant) => tenant.id === 'nadine')
+    const listedTenants = nadine ? tenants : [LEGACY_NADINE, ...tenants]
 
     return NextResponse.json({
       ok: true,
-      tenants,
+      tenants: listedTenants,
       users: users.map((user) => ({
         id: String(user._id),
         username: user.username,
         role: user.role ?? null,
         status: user.status ?? 'active',
-        tenantId: user.tenantId ?? null,
+        tenantId: user.tenantId ?? (user.role === 'superadmin' ? null : 'nadine'),
       })),
       migration: {
         complete: Boolean(nadine)

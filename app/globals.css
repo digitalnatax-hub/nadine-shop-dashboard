@@ -529,6 +529,7 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
 .admin-form-actions { grid-column:1/-1; display:flex; align-items:center; gap:12px; }
 .admin-form-actions span { color:var(--muted); font-size:11px; }
 .managed-client-row { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(150px,.7fr) auto; align-items:center; gap:20px; padding:15px 0; border-top:1px solid #eef1f2; }
+.managed-client-list.is-scrollable,.managed-user-list.is-scrollable,.server-roster-list.is-scrollable { max-height:270px; overflow-y:auto; overscroll-behavior:contain; padding-right:8px; scrollbar-color:#9ab8c2 #edf3f4; scrollbar-width:thin; }
 .managed-client-fields { display:grid; grid-template-columns:1.2fr .8fr; gap:12px; }
 .managed-client-row label,.managed-user-row label { display:grid; gap:6px; color:var(--muted); font-size:10px; font-weight:700; }
 .managed-client-row input,.managed-client-row select,.managed-user-row input,.managed-user-row select,.server-add-form input,.server-payment-cell input,.server-payment-cell select { width:100%; min-width:0; height:38px; padding:0 10px; border:1px solid var(--border); border-radius:8px; background:#fff; color:var(--foreground); font:inherit; font-size:11px; }
@@ -571,6 +572,7 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
 @media(max-width:720px) {
   .superadmin-user-access { align-items:stretch; flex-direction:column; }
   .superadmin-user-access .primary-btn { width:100%; }
+  .managed-client-list.is-scrollable,.managed-user-list.is-scrollable,.server-roster-list.is-scrollable { max-height:65vh; }
   .managed-client-row,.managed-user-row { display:flex; align-items:stretch; flex-direction:column; gap:12px; }
   .managed-client-fields,.server-payment-inputs { grid-template-columns:1fr; }
   .managed-actions { align-items:stretch; }

@@ -151,6 +151,7 @@ type ManagedTenant = {
   name: string
   category: 'Shop' | 'Bar/Restaurant'
   status: 'active' | 'suspended' | 'archived'
+  legacy?: boolean
 }
 
 type ManagedUser = {
@@ -1124,6 +1125,17 @@ export default function Page() {
           <div className="side-section">
             <small>SYSTEM</small>
             <button
+              className={page === 'Dashboard' ? 'nav-item active' : 'nav-item'}
+              onClick={() => {
+                setPage('Dashboard')
+                setMobileNav(false)
+              }}
+            >
+              <LayoutDashboard />
+              Dashboard
+              <ChevronRight className="nav-arrow" />
+            </button>
+            <button
               className={page === 'Users' ? 'nav-item active' : 'nav-item'}
               onClick={() => {
                 setPage('Users')
@@ -1600,7 +1612,7 @@ function ClientManagementPage() {
 
   return (
     <>
-      <Header title="Clients & users" subtitle="Create client workspaces and control account access." />
+      <Header title="Business users" subtitle="Manage the businesses using the system, including Nadine's existing workspace." />
       {error ? <div className="error-text admin-feedback" role="alert">{error}</div> : null}
       {notice ? <div className="admin-success" role="status">{notice}</div> : null}
 
@@ -1658,43 +1670,46 @@ function ClientManagementPage() {
 
       <section className="panel client-list-panel">
         <div className="panel-head">
-          <div><h2>Client workspaces</h2><p>Suspended and archived clients retain all of their records.</p></div>
-          <span className="count-badge teal-bg">{tenants.length} clients</span>
+          <div><h2>Businesses / users</h2><p>Each business is a user of the system. Suspended or archived businesses keep their records.</p></div>
+          <span className="count-badge teal-bg">{tenants.length} businesses</span>
         </div>
-        {loading ? <p>Loading clients…</p> : tenants.length ? tenants.map((tenant) => {
+        {loading ? <p>Loading businesses…</p> : (
+          <div className={`managed-client-list ${tenants.length > 3 ? 'is-scrollable' : ''}`}>
+          {tenants.length ? tenants.map((tenant) => {
           const draft = tenantDrafts[tenant.id] ?? { name: tenant.name, category: tenant.category }
           const clientUsers = usersByTenant.get(tenant.id) ?? []
           return (
             <div className="managed-client-row" key={tenant.id}>
               <div className="managed-client-fields">
-                <label>Business name<input value={draft.name} onChange={(event) => setTenantDrafts({ ...tenantDrafts, [tenant.id]: { ...draft, name: event.target.value } })} /></label>
-                <label>Category<select value={draft.category} onChange={(event) => setTenantDrafts({ ...tenantDrafts, [tenant.id]: { ...draft, category: event.target.value as ManagedTenant['category'] } })}><option>Shop</option><option>Bar/Restaurant</option></select></label>
+                <label>Business name<input value={draft.name} disabled={tenant.legacy} onChange={(event) => setTenantDrafts({ ...tenantDrafts, [tenant.id]: { ...draft, name: event.target.value } })} /></label>
+                <label>Category<select value={draft.category} disabled={tenant.legacy} onChange={(event) => setTenantDrafts({ ...tenantDrafts, [tenant.id]: { ...draft, category: event.target.value as ManagedTenant['category'] } })}><option>Shop</option><option>Bar/Restaurant</option></select></label>
               </div>
               <div className="managed-client-meta">
-                <span className={`badge ${tenant.status === 'active' ? 'success' : 'warning'}`}>{tenant.status}</span>
+                <span className={`badge ${tenant.legacy ? 'warning' : tenant.status === 'active' ? 'success' : 'warning'}`}>{tenant.legacy ? 'legacy · assign to Nadine' : tenant.status}</span>
                 <small>{clientUsers.length ? clientUsers.map((user) => user.username).join(', ') : 'No assigned users'}</small>
               </div>
               <div className="managed-actions">
-                <button className="outline-btn" onClick={() => void saveTenant(tenant)} disabled={working === tenant.id}>Save</button>
-                <select aria-label={`Set ${tenant.name} status`} value={tenant.status} onChange={(event) => void setTenantStatus(tenant, event.target.value)} disabled={working === tenant.id}>
+                <button className="outline-btn" onClick={() => void saveTenant(tenant)} disabled={working === tenant.id || tenant.legacy}>Save</button>
+                <select aria-label={`Set ${tenant.name} status`} value={tenant.status} onChange={(event) => void setTenantStatus(tenant, event.target.value)} disabled={working === tenant.id || tenant.legacy}>
                   <option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option>
                 </select>
               </div>
             </div>
           )
-        }) : <div className="empty-state">No client workspaces yet.</div>}
+          }) : <div className="empty-state">No business accounts yet.</div>}
+          </div>
+        )}
       </section>
 
-      <section className="panel user-management-panel">
+      <section className="panel user-management-panel" id="business-login-accounts">
         <div className="panel-head">
-          <div><h2>System users</h2><p>Edit usernames and roles, reset passwords, suspend accounts, or archive access.</p></div>
-          <span className="count-badge teal-bg">{users.length} accounts</span>
+          <div><h2>Business login accounts</h2><p>These are sign-in accounts for the businesses above, not separate businesses. Reset passwords or manage account access here.</p></div>
+          <span className="count-badge teal-bg">{users.filter((user) => user.role !== 'superadmin').length} accounts</span>
         </div>
-        {loading ? <p>Loading accounts…</p> : users.map((user) => {
+        {loading ? <p>Loading business logins…</p> : (
+          <div className={`managed-user-list ${mutableUsers.length > 3 ? 'is-scrollable' : ''}`}>
+          {mutableUsers.map((user) => {
           const draft = userDrafts[user.username] ?? { username: user.username, role: user.role ?? '', status: user.status, password: '' }
-          if (user.role === 'superadmin') {
-            return <div className="managed-user-row is-platform-user" key={user.id}><strong>{user.username}</strong><span>Super Administrator</span><span>Platform account</span></div>
-          }
           const tenantName = tenants.find((tenant) => tenant.id === user.tenantId)?.name ?? (user.tenantId ? 'Assigned client' : 'Unassigned')
           return (
             <div className="managed-user-row" key={user.id}>
@@ -1712,8 +1727,10 @@ function ClientManagementPage() {
               </div>
             </div>
           )
-        })}
-        {!mutableUsers.length && !loading ? <div className="empty-state">No client accounts yet.</div> : null}
+          })}
+          {!mutableUsers.length ? <div className="empty-state">No business login accounts yet.</div> : null}
+          </div>
+        )}
       </section>
     </>
   )
@@ -1905,14 +1922,18 @@ function ServerManagementPage({
             <input value={serverName} onChange={(event) => setServerName(event.target.value)} placeholder="Server name" required maxLength={80} />
             <button className="primary-btn" type="submit" disabled={working === 'server'}>{working === 'server' ? 'Adding…' : 'Add server'} <Plus /></button>
           </form>
-          {loading ? <p>Loading servers…</p> : servers.length ? servers.map((server) => (
-            <div className="server-roster-row" key={server.id}>
-              <div className="server-avatar">{server.name.slice(0, 1).toUpperCase()}</div>
-              <div className="server-roster-info"><strong>{server.name}</strong><small>{server.orderCount} orders · outstanding {money(server.outstanding)}</small></div>
-              <span className={`badge ${server.status === 'active' ? 'success' : 'warning'}`}>{server.status}</span>
-              <button className="text-btn" onClick={() => void toggleServer(server)} disabled={working === server.id}>{server.status === 'active' ? 'Deactivate' : 'Activate'}</button>
+          {loading ? <p>Loading servers…</p> : (
+            <div className={`server-roster-list ${servers.length > 3 ? 'is-scrollable' : ''}`}>
+              {servers.length ? servers.map((server) => (
+                <div className="server-roster-row" key={server.id}>
+                  <div className="server-avatar">{server.name.slice(0, 1).toUpperCase()}</div>
+                  <div className="server-roster-info"><strong>{server.name}</strong><small>{server.orderCount} orders · outstanding {money(server.outstanding)}</small></div>
+                  <span className={`badge ${server.status === 'active' ? 'success' : 'warning'}`}>{server.status}</span>
+                  <button className="text-btn" onClick={() => void toggleServer(server)} disabled={working === server.id}>{server.status === 'active' ? 'Deactivate' : 'Activate'}</button>
+                </div>
+              )) : <div className="empty-state">Add your first server to start recording orders.</div>}
             </div>
-          )) : <div className="empty-state">Add your first server to start recording orders.</div>}
+          )}
         </div>
 
         <div className="panel">
