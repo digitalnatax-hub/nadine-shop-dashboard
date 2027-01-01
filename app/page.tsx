@@ -1124,14 +1124,14 @@ export default function Page() {
           <div className="side-section">
             <small>SYSTEM</small>
             <button
-              className={page === 'Add users' ? 'nav-item active' : 'nav-item'}
+              className={page === 'Users' ? 'nav-item active' : 'nav-item'}
               onClick={() => {
-                setPage('Add users')
+                setPage('Users')
                 setMobileNav(false)
               }}
             >
               <Users />
-              Add users
+              Users
               <ChevronRight className="nav-arrow" />
             </button>
             <button
@@ -1234,7 +1234,7 @@ export default function Page() {
             </aside>
           ) : null}
           {page === 'Dashboard' && currentUser?.role === 'superadmin' && (
-            <SuperAdminDashboard totals={totals} lowStock={lowStock} sales={sales} products={products} pettyCash={pettyCash} purchases={purchases} expenses={businessExpenses} debts={debts} debtPayments={debtPayments} cashMovements={cashMovements} setShowSale={setShowSale} userName={currentUser.username} systemControl={systemControl} onUpdateSystemControl={updateSystemControl} />
+            <SuperAdminDashboard totals={totals} lowStock={lowStock} sales={sales} products={products} pettyCash={pettyCash} purchases={purchases} expenses={businessExpenses} debts={debts} debtPayments={debtPayments} cashMovements={cashMovements} setShowSale={setShowSale} userName={currentUser.username} systemControl={systemControl} onUpdateSystemControl={updateSystemControl} onManageUsers={() => setPage('Users')} />
           )}
           {page === 'Dashboard' && currentUser?.role !== 'superadmin' && (
             <Dashboard totals={totals} lowStock={lowStock} sales={sales} products={products} pettyCash={pettyCash} purchases={purchases} expenses={businessExpenses} debts={debts} debtPayments={debtPayments} cashMovements={cashMovements} setShowSale={setShowSale} userName={displayName} />
@@ -1258,7 +1258,7 @@ export default function Page() {
               />
             </>
           )}
-          {page === 'Add users' && currentUser?.role === 'superadmin' && <ClientManagementPage />}
+          {page === 'Users' && currentUser?.role === 'superadmin' && <ClientManagementPage />}
           {page === 'Servers' && currentUser?.role === 'admin' && currentUser.businessCategory === 'Bar/Restaurant' && (
             <ServerManagementPage
               products={products}
@@ -1534,6 +1534,23 @@ function ClientManagementPage() {
     }
   }
 
+  const setUserStatus = async (user: ManagedUser, status: 'active' | 'suspended') => {
+    const action = status === 'suspended' ? 'Suspend' : 'Activate'
+    if (!window.confirm(`${action} ${user.username}'s account?`)) return
+    setWorking(user.id)
+    setError('')
+    setNotice('')
+    try {
+      await sendRequest(`/api/admin/users/${encodeURIComponent(user.username)}`, 'PATCH', { status })
+      setNotice(`${user.username} is now ${status}.`)
+      await refresh()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : `Unable to ${action.toLowerCase()} user.`)
+    } finally {
+      setWorking('')
+    }
+  }
+
   const archiveUser = async (user: ManagedUser) => {
     if (!window.confirm(`Archive ${user.username}? Their account will be disabled, but their records will remain.`)) return
     setWorking(user.id)
@@ -1670,7 +1687,7 @@ function ClientManagementPage() {
 
       <section className="panel user-management-panel">
         <div className="panel-head">
-          <div><h2>System users</h2><p>Assign roles, update logins, and suspend or archive accounts.</p></div>
+          <div><h2>System users</h2><p>Edit usernames and roles, reset passwords, suspend accounts, or archive access.</p></div>
           <span className="count-badge teal-bg">{users.length} accounts</span>
         </div>
         {loading ? <p>Loading accounts…</p> : users.map((user) => {
@@ -1688,6 +1705,9 @@ function ClientManagementPage() {
               <span className="managed-user-tenant">{tenantName}{!user.role ? ' · role required' : ''}</span>
               <div className="managed-actions">
                 <button className="outline-btn" onClick={() => void saveUser(user)} disabled={working === user.id}>Save user</button>
+                <button className="outline-btn" onClick={() => void setUserStatus(user, user.status === 'active' ? 'suspended' : 'active')} disabled={working === user.id}>
+                  {user.status === 'active' ? 'Suspend' : 'Activate'}
+                </button>
                 <button className="outline-btn danger-outline" onClick={() => void archiveUser(user)} disabled={working === user.id}>Archive</button>
               </div>
             </div>
@@ -2466,7 +2486,7 @@ function Dashboard({ totals, lowStock, sales, products, pettyCash, purchases, ex
   )
 }
 
-function SuperAdminDashboard({ totals, lowStock, sales, products, pettyCash, purchases, expenses, debts, debtPayments, cashMovements, userName = 'Nadine', systemControl, onUpdateSystemControl, onBroadcast }: any) {
+function SuperAdminDashboard({ totals, lowStock, sales, products, pettyCash, purchases, expenses, debts, debtPayments, cashMovements, userName = 'Nadine', systemControl, onUpdateSystemControl, onManageUsers, onBroadcast }: any) {
   const [greeting, setGreeting] = useState('Good morning')
   const [draftMessage, setDraftMessage] = useState(systemControl?.message ?? DEFAULT_SYSTEM_CONTROL.message)
 
@@ -2503,6 +2523,17 @@ function SuperAdminDashboard({ totals, lowStock, sales, products, pettyCash, pur
   return (
     <>
       <Header title={`${greeting}, ${userName}`} subtitle="System-wide performance and visibility settings." />
+
+      <section className="panel superadmin-user-access">
+        <div>
+          <span className="eyebrow">ACCOUNT ACCESS</span>
+          <h2>Manage system users</h2>
+          <p>View accounts, edit user details, change passwords, or control access.</p>
+        </div>
+        <button className="primary-btn" type="button" onClick={onManageUsers}>
+          <Users /> Manage users
+        </button>
+      </section>
 
       <div className="superadmin-banner">
         <div>
