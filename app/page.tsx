@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { getPettyCashBalance } from '@/lib/finance'
 import {
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   ChevronUp,
   CircleDollarSign,
   FileText,
+  ImagePlus,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -145,6 +146,14 @@ type SystemControl = {
   message: string
 }
 
+type SystemSettings = {
+  systemName: string
+  profilePicture: string | null
+}
+
+const DEFAULT_SYSTEM_NAME = "Nadine's Shop"
+const SystemNameContext = createContext(DEFAULT_SYSTEM_NAME)
+
 const DEFAULT_SYSTEM_CONTROL: SystemControl = {
   enabled: false,
   message: 'Some system services got an error. Please contact the system developer for a service status update and assistance with restoring access.',
@@ -199,6 +208,9 @@ export default function Page() {
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null)
   const [globalNotice, setGlobalNotice] = useState<string | null>(null)
   const [systemControl, setSystemControl] = useState<SystemControl>(DEFAULT_SYSTEM_CONTROL)
+  const [systemName, setSystemName] = useState(DEFAULT_SYSTEM_NAME)
+  const [profilePicture, setProfilePicture] = useState<string | null>(null)
+  const [systemSettingsError, setSystemSettingsError] = useState('')
   const [username, setUsername] = useState('admin')
   const [password, setPassword] = useState('')
   const [loginError, setLoginError] = useState('')
@@ -241,6 +253,40 @@ export default function Page() {
   const [search, setSearch] = useState('')
   const [includeVat, setIncludeVat] = useState(true)
   const [cart, setCart] = useState<CartItem[]>([])
+
+  const loadSystemSettings = useCallback(async () => {
+    try {
+      const response = await fetch('/api/system-settings', { cache: 'no-store' })
+      const payload = await response.json()
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error ?? 'Unable to load system settings.')
+      }
+
+      const settings = payload.settings as SystemSettings
+      setSystemName(settings.systemName)
+      setProfilePicture(settings.profilePicture ?? null)
+      setSystemSettingsError('')
+    } catch (error) {
+      setSystemSettingsError(error instanceof Error ? error.message : 'Unable to load system settings.')
+    }
+  }, [])
+
+  const updateSystemSettings = async (updates: Partial<SystemSettings>) => {
+    const response = await fetch('/api/system-settings', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(updates),
+    })
+    const payload = await response.json()
+    if (!response.ok || !payload.ok) {
+      throw new Error(payload.error ?? 'Unable to update system settings.')
+    }
+
+    const settings = payload.settings as SystemSettings
+    setSystemName(settings.systemName)
+    setProfilePicture(settings.profilePicture ?? null)
+    setSystemSettingsError('')
+  }
 
   const requestDeleteConfirmation = (message: string) => new Promise<boolean>((resolve) => {
     deleteConfirmationResolver.current = resolve
@@ -359,6 +405,14 @@ export default function Page() {
   const displayName = currentUser?.username === 'admin' ? 'Nadine' : currentUser?.username ?? 'Nadine'
 
   useEffect(() => {
+    void loadSystemSettings()
+  }, [loadSystemSettings])
+
+  useEffect(() => {
+    document.title = `${systemName} — Business Management`
+  }, [systemName])
+
+  useEffect(() => {
     let active = true
     const refreshSystemControl = async () => {
       try {
@@ -426,6 +480,7 @@ export default function Page() {
       setCurrentUser({ username: payload.user.username, role })
       setLoggedIn(true)
       setGlobalNotice(payload.systemControl?.enabled ? payload.systemControl.message : null)
+      await loadSystemSettings()
     } catch (error) {
       setLoginError(error instanceof TypeError
         ? 'Unable to connect to the server. Check your internet or DNS connection, then try again.'
@@ -659,7 +714,7 @@ export default function Page() {
     const response = await fetch('/api/auth/password', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, currentPassword, newPassword }),
+      body: JSON.stringify({ currentPassword, newPassword }),
     })
     const payload = await response.json()
     if (!response.ok || !payload.ok) {
@@ -876,7 +931,7 @@ export default function Page() {
           <div className="brand-mark">
             <Package />
           </div>
-          <span>NADINE&apos;S SHOP</span>
+          <span>{systemName.toUpperCase()}</span>
           <h1>
             Know your shop.
             <br />
@@ -901,6 +956,8 @@ export default function Page() {
             <h2>Sign in to your workspace</h2>
             <p>Use your account credentials to access the system.</p>
           </div>
+
+          {systemSettingsError ? <div className="error-text" role="alert">{systemSettingsError}</div> : null}
 
           {systemControl.enabled ? (
             <div className="system-lock-banner">
@@ -942,6 +999,7 @@ export default function Page() {
   }
 
   return (
+    <SystemNameContext.Provider value={systemName}>
     <div className="app-shell">
       <aside className={mobileNav ? 'sidebar open' : 'sidebar'}>
         <div className="side-brand">
@@ -949,7 +1007,7 @@ export default function Page() {
             <Package />
           </div>
           <div>
-            <strong>NADINE&apos;S</strong>
+            <strong>{systemName.toUpperCase()}</strong>
             <span>SHOP MANAGEMENT</span>
           </div>
         </div>
@@ -990,6 +1048,23 @@ export default function Page() {
           </button>
         </div>
 
+        {currentUser?.role === 'superadmin' && (
+          <div className="side-section">
+            <small>SYSTEM</small>
+            <button
+              className={page === 'Settings' ? 'nav-item active' : 'nav-item'}
+              onClick={() => {
+                setPage('Settings')
+                setMobileNav(false)
+              }}
+            >
+              <Settings />
+              Settings
+              <ChevronRight className="nav-arrow" />
+            </button>
+          </div>
+        )}
+
         <div className="sidebar-footer">
           <button className="nav-item" onClick={() => void loadData()}>
             <RefreshCw />
@@ -999,13 +1074,19 @@ export default function Page() {
             <LogOut />
             Sign out
           </button>
-          <button className="nav-item" onClick={() => setShowPassword(true)}>
-            <KeyRound />
-            Change password
-          </button>
+          {currentUser?.role !== 'superadmin' && (
+            <button className="nav-item" onClick={() => setShowPassword(true)}>
+              <KeyRound />
+              Change password
+            </button>
+          )}
 
           <div className="user-chip">
-            <div className="avatar">{displayName.charAt(0).toUpperCase()}</div>
+            <div className="avatar">
+              {currentUser?.role === 'superadmin' && profilePicture
+                ? <img src={profilePicture} alt="" />
+                : displayName.charAt(0).toUpperCase()}
+            </div>
             <div>
               <strong>{displayName}</strong>
               <span>{currentUser?.role === 'superadmin' ? 'Super Administrator' : currentUser?.role === 'admin' ? 'Administrator' : 'Cashier'}</span>
@@ -1032,7 +1113,11 @@ export default function Page() {
               <Bell />
               <i />
             </button>
-            <div className="top-avatar">N</div>
+            <div className="top-avatar">
+              {currentUser?.role === 'superadmin' && profilePicture
+                ? <img src={profilePicture} alt="" />
+                : displayName.charAt(0).toUpperCase()}
+            </div>
           </div>
         </header>
 
@@ -1080,6 +1165,17 @@ export default function Page() {
           )}
           {page === 'Finances' && <FinancePage debts={debts} pettyCash={pettyCash} cashMovements={cashMovements} ownerContributions={totals.ownerContributions} purchases={purchases} expenses={businessExpenses} accountBalances={accountBalances} purchaseDeleteError={purchaseDeleteError} onEditPettyCash={setEditingPettyCash} onDeletePettyCash={deletePettyCash} onEditPurchase={setEditingPurchase} onDeletePurchase={deleteInventoryPurchase} onEditExpense={setEditingExpense} onDeleteExpense={deleteBusinessExpense} setShowDebt={setShowDebt} setShowPurchase={() => setShowPurchase(true)} setShowExpense={() => setShowExpense(true)} onAddOwnerCapital={() => setShowOwnerCapital(true)} onReceivePettyCash={() => { setPettyCashAction('receive'); setShowPettyCash(true) }} onWithdrawPettyCash={() => { setPettyCashAction('withdraw'); setShowPettyCash(true) }} onRecordDrawing={() => { setPettyCashAction('drawing'); setShowPettyCash(true) }} onPayDebt={setPayingDebt} onEditDebt={setEditingDebt} onDeleteDebt={deleteDebt} />}
           {page === 'Reports' && <Reports products={products} sales={sales} pettyCash={pettyCash} cashMovements={cashMovements} purchases={purchases} expenses={businessExpenses} totals={totals} />}
+          {page === 'Settings' && currentUser?.role === 'superadmin' && (
+            <>
+              {systemSettingsError ? <div className="error-text" role="alert">{systemSettingsError}</div> : null}
+              <SuperAdminSettings
+                systemName={systemName}
+                profilePicture={profilePicture}
+                onSaveSettings={updateSystemSettings}
+                onChangePassword={() => setShowPassword(true)}
+              />
+            </>
+          )}
         </main>
       </div>
 
@@ -1213,14 +1309,17 @@ export default function Page() {
       {payingDebt && <DebtPaymentModal debt={payingDebt} close={() => setPayingDebt(null)} onPay={(amount, method) => settleDebt(payingDebt, amount, method)} />}
       {deleteConfirmation && <DeleteConfirmationModal message={deleteConfirmation} onCancel={() => resolveDeleteConfirmation(false)} onConfirm={() => resolveDeleteConfirmation(true)} />}
     </div>
+    </SystemNameContext.Provider>
   )
 }
 
 function Header({ title, subtitle, action, onAction }: { title: string; subtitle: string; action?: string; onAction?: () => void }) {
+  const systemName = useContext(SystemNameContext)
+
   return (
     <div className="page-heading">
       <div>
-        <span className="eyebrow">NADINE&apos;S SHOP</span>
+        <span className="eyebrow">{systemName}</span>
         <h1>{title}</h1>
         <p>{subtitle}</p>
       </div>
@@ -2450,6 +2549,7 @@ function BalanceSheetGrandTotal({ label, value }: { label: string; value: string
 }
 
 function Reports({ sales, products, pettyCash, cashMovements, purchases, expenses, totals }: any) {
+  const systemName = useContext(SystemNameContext)
   const [range, setRange] = useState<'day' | 'week' | 'month'>('day')
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().slice(0, 10))
   const [productSearch, setProductSearch] = useState('')
@@ -2580,7 +2680,7 @@ function Reports({ sales, products, pettyCash, cashMovements, purchases, expense
 
       <div className="financial-document panel" id="financial-report">
         <div className="document-head">
-          <div><span className="eyebrow">NADINE&apos;S SHOP</span><h2>Financial statement</h2><p>{report.startDate} to {selectedDate}</p></div>
+          <div><span className="eyebrow">{systemName}</span><h2>Financial statement</h2><p>{report.startDate} to {selectedDate}</p></div>
           <FileText />
         </div>
         <section className="statement-section">
@@ -3008,6 +3108,181 @@ function ProductModal({ product, close, onSave }: { product?: Product | null; cl
   )
 }
 
+function SuperAdminSettings({
+  systemName,
+  profilePicture,
+  onSaveSettings,
+  onChangePassword,
+}: {
+  systemName: string
+  profilePicture: string | null
+  onSaveSettings: (updates: Partial<SystemSettings>) => Promise<void>
+  onChangePassword: () => void
+}) {
+  const [name, setName] = useState(systemName)
+  const [savingName, setSavingName] = useState(false)
+  const [savingPicture, setSavingPicture] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    setName(systemName)
+  }, [systemName])
+
+  const saveName = async (event: React.FormEvent) => {
+    event.preventDefault()
+    const nextName = name.trim()
+    if (!nextName) {
+      setError('Enter a name for the system.')
+      return
+    }
+
+    setError('')
+    setNotice('')
+    setSavingName(true)
+    try {
+      await onSaveSettings({ systemName: nextName })
+      setNotice('System name updated.')
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to update the system name.')
+    } finally {
+      setSavingName(false)
+    }
+  }
+
+  const savePicture = async (picture: string | null) => {
+    setError('')
+    setNotice('')
+    setSavingPicture(true)
+    try {
+      await onSaveSettings({ profilePicture: picture })
+      setNotice(picture ? 'Profile picture updated.' : 'Profile picture removed.')
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to update the profile picture.')
+    } finally {
+      setSavingPicture(false)
+    }
+  }
+
+  const handlePictureChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0]
+    event.currentTarget.value = ''
+    if (!file) return
+
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setError('Choose a PNG, JPEG, or WebP image.')
+      return
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Choose an image smaller than 2 MB.')
+      return
+    }
+
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onerror = () => reject(new Error('Unable to read the selected image.'))
+        reader.onload = () => {
+          if (typeof reader.result === 'string') resolve(reader.result)
+          else reject(new Error('Unable to read the selected image.'))
+        }
+        reader.readAsDataURL(file)
+      })
+      await savePicture(dataUrl)
+    } catch (readError) {
+      setError(readError instanceof Error ? readError.message : 'Unable to read the selected image.')
+    }
+  }
+
+  return (
+    <div className="settings-page">
+      <Header title="Settings" subtitle="Manage the workspace identity and your superadmin account." />
+
+      <div className="settings-grid">
+        <section className="panel settings-card">
+          <div className="settings-card-heading">
+            <span className="settings-icon"><Settings /></span>
+            <div>
+              <h2>Workspace identity</h2>
+              <p>Choose the name displayed throughout the system.</p>
+            </div>
+          </div>
+          <form className="settings-form" onSubmit={(event) => void saveName(event)}>
+            <label htmlFor="system-name">System name</label>
+            <input
+              id="system-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={60}
+              placeholder="Enter a system name"
+              required
+            />
+            <div className="settings-form-footer">
+              <span>Up to 60 characters</span>
+              <button className="primary-btn compact" type="submit" disabled={savingName || !name.trim()}>
+                {savingName ? 'Saving…' : 'Save name'} <Check />
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <section className="panel settings-card">
+          <div className="settings-card-heading">
+            <span className="settings-icon"><Users /></span>
+            <div>
+              <h2>Administrator profile</h2>
+              <p>Your profile picture appears in the dashboard.</p>
+            </div>
+          </div>
+          <div className="settings-profile">
+            <div className="settings-profile-avatar">
+              {profilePicture ? <img src={profilePicture} alt="Current administrator profile" /> : <Users />}
+            </div>
+            <div className="settings-profile-actions">
+              <strong>Superadmin profile</strong>
+              <span>PNG, JPEG, or WebP · up to 2 MB</span>
+              <div className="settings-button-row">
+                <label className="outline-btn settings-upload">
+                  <ImagePlus />
+                  {savingPicture ? 'Uploading…' : profilePicture ? 'Change photo' : 'Upload photo'}
+                  <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void handlePictureChange(event)} disabled={savingPicture} />
+                </label>
+                {profilePicture && (
+                  <button className="text-btn" type="button" onClick={() => void savePicture(null)} disabled={savingPicture}>
+                    Remove
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section className="panel settings-card settings-security-card">
+          <div className="settings-card-heading">
+            <span className="settings-icon"><KeyRound /></span>
+            <div>
+              <h2>Account security</h2>
+              <p>Change your password using your current credentials.</p>
+            </div>
+          </div>
+          <div className="settings-security-row">
+            <div>
+              <strong>Password</strong>
+              <span>Use a unique password with at least 6 characters.</span>
+            </div>
+            <button className="outline-btn" type="button" onClick={onChangePassword}>
+              <KeyRound /> Update password
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {error ? <div className="settings-message error-text" role="alert">{error}</div> : null}
+      {notice ? <div className="settings-message settings-success" role="status"><Check /> {notice}</div> : null}
+    </div>
+  )
+}
+
 function PasswordModal({ close, onSave }: { close: () => void; onSave: (currentPassword: string, newPassword: string) => Promise<void> }) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -3375,11 +3650,13 @@ function InventoryPurchaseModal({ purchase, products, close, onSave, onCreatePro
 }
 
 function ReceiptModal({ sale, close }: { sale: Sale; close: () => void }) {
+  const systemName = useContext(SystemNameContext)
+
   return (
     <Modal title="Sale receipt" close={close}>
       <div className="receipt" id="print-receipt">
         <div className="receipt-head">
-          <strong>NADINE&apos;S SHOP</strong>
+          <strong>{systemName}</strong>
           <span>Shop Management System</span>
           <small>
             Receipt No: {sale.id}
