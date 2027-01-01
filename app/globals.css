@@ -531,6 +531,17 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
 .managed-client-row { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(150px,.7fr) auto; align-items:center; gap:20px; padding:15px 0; border-top:1px solid #eef1f2; }
 .managed-client-list.is-scrollable,.managed-user-list.is-scrollable,.server-roster-list.is-scrollable { max-height:270px; overflow-y:auto; overscroll-behavior:contain; padding-right:8px; scrollbar-color:#9ab8c2 #edf3f4; scrollbar-width:thin; }
 .managed-client-fields { display:grid; grid-template-columns:1.2fr .8fr; gap:12px; }
+.managed-client-password { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:12px; padding-top:13px; border-top:1px solid #eef1f2; }
+.managed-client-password label { display:grid; gap:6px; color:var(--muted); font-size:10px; font-weight:700; }
+.managed-client-password .outline-btn { min-height:38px; }
+.advanced-login-summary { display:flex; align-items:center; justify-content:space-between; gap:14px; cursor:pointer; list-style:none; }
+.advanced-login-summary::-webkit-details-marker { display:none; }
+.advanced-login-summary > div { display:grid; gap:5px; }
+.advanced-login-summary strong { color:var(--foreground); font-size:14px; }
+.advanced-login-summary span { color:var(--muted); font-size:11px; }
+.advanced-login-summary > svg { flex:none; color:var(--muted); transition:transform .2s; }
+.advanced-login-accounts[open] .advanced-login-summary { margin-bottom:18px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+.advanced-login-accounts[open] .advanced-login-summary > svg { transform:rotate(180deg); }
 .managed-client-row label,.managed-user-row label { display:grid; gap:6px; color:var(--muted); font-size:10px; font-weight:700; }
 .managed-client-row input,.managed-client-row select,.managed-user-row input,.managed-user-row select,.server-add-form input,.server-payment-cell input,.server-payment-cell select { width:100%; min-width:0; height:38px; padding:0 10px; border:1px solid var(--border); border-radius:8px; background:#fff; color:var(--foreground); font:inherit; font-size:11px; }
 .managed-client-meta { display:grid; justify-items:start; gap:7px; }
@@ -579,7 +590,7 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
   .superadmin-user-access .primary-btn { width:100%; }
   .managed-client-list.is-scrollable,.managed-user-list.is-scrollable,.server-roster-list.is-scrollable { max-height:65vh; }
   .managed-client-row,.managed-user-row { display:flex; align-items:stretch; flex-direction:column; gap:12px; }
-  .managed-client-fields,.server-payment-inputs { grid-template-columns:1fr; }
+  .managed-client-fields,.managed-client-password,.server-payment-inputs { grid-template-columns:1fr; }
   .managed-actions { align-items:stretch; }
   .managed-user-tenant { padding-top:0; }
   .server-add-form { grid-template-columns:1fr; }

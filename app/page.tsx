@@ -1423,6 +1423,7 @@ function ClientManagementPage() {
   const [migration, setMigration] = useState<{ complete: boolean; counts: { records: Record<string, number>; unassignedUsers: number } } | null>(null)
   const [tenantDrafts, setTenantDrafts] = useState<Record<string, { name: string; category: 'Shop' | 'Bar/Restaurant' }>>({})
   const [userDrafts, setUserDrafts] = useState<Record<string, { username: string; role: UserRole | ''; status: string; password: string }>>({})
+  const [businessPasswordDrafts, setBusinessPasswordDrafts] = useState<Record<string, string>>({})
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({})
   const [newClient, setNewClient] = useState({ name: '', category: 'Shop', username: '', password: '' })
   const [loading, setLoading] = useState(true)
@@ -1504,6 +1505,29 @@ function ClientManagementPage() {
       await refresh()
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to update client.')
+    } finally {
+      setWorking('')
+    }
+  }
+
+  const saveBusinessPassword = async (tenant: ManagedTenant, username: string) => {
+    const password = businessPasswordDrafts[tenant.id] ?? ''
+    if (!password) {
+      setError('Enter a new password before saving.')
+      return
+    }
+
+    const workingId = `business-password:${tenant.id}`
+    setWorking(workingId)
+    setError('')
+    setNotice('')
+    try {
+      await sendRequest(`/api/admin/users/${encodeURIComponent(username)}`, 'PATCH', { password })
+      setBusinessPasswordDrafts((current) => ({ ...current, [tenant.id]: '' }))
+      setVisiblePasswords((current) => ({ ...current, [`business:${tenant.id}`]: false }))
+      setNotice(`${tenant.name}'s account password was updated.`)
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to update the business account password.')
     } finally {
       setWorking('')
     }
@@ -1679,7 +1703,7 @@ function ClientManagementPage() {
 
       <section className="panel client-list-panel">
         <div className="panel-head">
-          <div><h2>Businesses / users</h2><p>Each business is a user of the system. Suspended or archived businesses keep their records.</p></div>
+          <div><h2>Businesses / users</h2><p>Each business is one user. Suspend or activate its access, archive the account, or change its administrator password below.</p></div>
           <span className="count-badge teal-bg">{tenants.length} businesses</span>
         </div>
         {loading ? <p>Loading businesses…</p> : (
@@ -1687,6 +1711,7 @@ function ClientManagementPage() {
           {tenants.length ? tenants.map((tenant) => {
           const draft = tenantDrafts[tenant.id] ?? { name: tenant.name, category: tenant.category }
           const clientUsers = usersByTenant.get(tenant.id) ?? []
+          const businessAdmin = clientUsers.find((user) => user.role === 'admin')
           return (
             <div className="managed-client-row" key={tenant.id}>
               <div className="managed-client-fields">
@@ -1695,7 +1720,7 @@ function ClientManagementPage() {
               </div>
               <div className="managed-client-meta">
                 <span className={`badge ${tenant.legacy ? 'warning' : tenant.status === 'active' ? 'success' : 'warning'}`}>{tenant.legacy ? 'legacy · assign to Nadine' : tenant.status}</span>
-                <small>{clientUsers.length ? clientUsers.map((user) => user.username).join(', ') : 'No assigned users'}</small>
+                <small>{businessAdmin ? `Administrator login: ${businessAdmin.username}` : 'No administrator login assigned'}</small>
               </div>
               <div className="managed-actions">
                 <button className="outline-btn" onClick={() => void saveTenant(tenant)} disabled={working === tenant.id || tenant.legacy}>Save</button>
@@ -1706,6 +1731,37 @@ function ClientManagementPage() {
                   Delete account
                 </button>
               </div>
+              {businessAdmin ? (
+                <div className="managed-client-password">
+                  <label>Change {tenant.name} account password
+                    <span className="password-toggle-field">
+                      <input
+                        type={visiblePasswords[`business:${tenant.id}`] ? 'text' : 'password'}
+                        value={businessPasswordDrafts[tenant.id] ?? ''}
+                        onChange={(event) => setBusinessPasswordDrafts({ ...businessPasswordDrafts, [tenant.id]: event.target.value })}
+                        placeholder="Enter new password"
+                        minLength={8}
+                        maxLength={128}
+                      />
+                      <button
+                        type="button"
+                        aria-label={visiblePasswords[`business:${tenant.id}`] ? 'Hide new password' : 'Show new password'}
+                        title={visiblePasswords[`business:${tenant.id}`] ? 'Hide password' : 'Show password'}
+                        onClick={() => setVisiblePasswords((current) => ({ ...current, [`business:${tenant.id}`]: !current[`business:${tenant.id}`] }))}
+                      >
+                        {visiblePasswords[`business:${tenant.id}`] ? <EyeOff /> : <Eye />}
+                      </button>
+                    </span>
+                  </label>
+                  <button
+                    className="outline-btn"
+                    onClick={() => void saveBusinessPassword(tenant, businessAdmin.username)}
+                    disabled={working === `business-password:${tenant.id}` || !(businessPasswordDrafts[tenant.id] ?? '')}
+                  >
+                    {working === `business-password:${tenant.id}` ? 'Saving…' : 'Save password'}
+                  </button>
+                </div>
+              ) : null}
             </div>
           )
           }) : <div className="empty-state">No business accounts yet.</div>}
@@ -1713,54 +1769,43 @@ function ClientManagementPage() {
         )}
       </section>
 
-      <section className="panel user-management-panel" id="business-login-accounts">
-        <div className="panel-head">
-          <div><h2>Business login accounts</h2><p>These are sign-in accounts for the businesses above, not separate businesses. Set a new password and use the eye button to show or hide it before saving.</p></div>
-          <span className="count-badge teal-bg">{users.filter((user) => user.role !== 'superadmin').length} accounts</span>
-        </div>
-        {loading ? <p>Loading business logins…</p> : (
-          <div className={`managed-user-list ${mutableUsers.length > 3 ? 'is-scrollable' : ''}`}>
-          {mutableUsers.map((user) => {
-          const draft = userDrafts[user.username] ?? { username: user.username, role: user.role ?? '', status: user.status, password: '' }
-          const tenantName = tenants.find((tenant) => tenant.id === user.tenantId)?.name ?? (user.tenantId ? 'Assigned client' : 'Unassigned')
-          return (
-            <div className="managed-user-row" key={user.id}>
-              <label>Username<input value={draft.username} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, username: event.target.value } })} /></label>
-              <label>Role<select value={draft.role} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, role: event.target.value as UserRole | '' } })}><option value="">Needs role assignment</option><option value="admin">Administrator</option><option value="cashier">Cashier</option></select></label>
-              <label>Account status<select value={draft.status} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, status: event.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option></select></label>
-              <label>New password
-                <span className="password-toggle-field">
-                  <input
-                    type={visiblePasswords[user.id] ? 'text' : 'password'}
-                    placeholder="Leave blank to keep"
-                    value={draft.password}
-                    onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, password: event.target.value } })}
-                  />
-                  <button
-                    type="button"
-                    aria-label={visiblePasswords[user.id] ? 'Hide new password' : 'Show new password'}
-                    title={visiblePasswords[user.id] ? 'Hide password' : 'Show password'}
-                    onClick={() => setVisiblePasswords((current) => ({ ...current, [user.id]: !current[user.id] }))}
-                  >
-                    {visiblePasswords[user.id] ? <EyeOff /> : <Eye />}
-                  </button>
-                </span>
-              </label>
-              <span className="managed-user-tenant">{tenantName}{!user.role ? ' · role required' : ''}</span>
-              <div className="managed-actions">
-                <button className="outline-btn" onClick={() => void saveUser(user)} disabled={working === user.id}>Save user</button>
-                <button className="outline-btn" onClick={() => void setUserStatus(user, user.status === 'active' ? 'suspended' : 'active')} disabled={working === user.id}>
-                  {user.status === 'active' ? 'Suspend' : 'Activate'}
-                </button>
-                <button className="outline-btn danger-outline" onClick={() => void archiveUser(user)} disabled={working === user.id}>Archive</button>
-              </div>
+      <details className="panel user-management-panel advanced-login-accounts">
+        <summary className="advanced-login-summary">
+          <div><strong>Advanced: individual login accounts</strong><span>These are sign-in identities and roles, not separate business users.</span></div>
+          <ChevronDown />
+        </summary>
+        {loading ? <p>Loading login accounts…</p> : (
+          <>
+            <div className="panel-head">
+              <div><h2>Individual login accounts</h2><p>Manage additional or legacy logins separately from each business account.</p></div>
+              <span className="count-badge teal-bg">{mutableUsers.length} accounts</span>
             </div>
-          )
-          })}
-          {!mutableUsers.length ? <div className="empty-state">No business login accounts yet.</div> : null}
-          </div>
+            <div className={`managed-user-list ${mutableUsers.length > 3 ? 'is-scrollable' : ''}`}>
+              {mutableUsers.map((user) => {
+                const draft = userDrafts[user.username] ?? { username: user.username, role: user.role ?? '', status: user.status, password: '' }
+                const tenantName = tenants.find((tenant) => tenant.id === user.tenantId)?.name ?? (user.tenantId ? 'Assigned client' : 'Unassigned')
+                return (
+                  <div className="managed-user-row" key={user.id}>
+                    <label>Username<input value={draft.username} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, username: event.target.value } })} /></label>
+                    <label>Role<select value={draft.role} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, role: event.target.value as UserRole | '' } })}><option value="">Needs role assignment</option><option value="admin">Administrator</option><option value="cashier">Cashier</option></select></label>
+                    <label>Account status<select value={draft.status} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, status: event.target.value } })}><option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option></select></label>
+                    <label>New password<input type="password" placeholder="Leave blank to keep" value={draft.password} onChange={(event) => setUserDrafts({ ...userDrafts, [user.username]: { ...draft, password: event.target.value } })} /></label>
+                    <span className="managed-user-tenant">{tenantName}{!user.role ? ' · role required' : ''}</span>
+                    <div className="managed-actions">
+                      <button className="outline-btn" onClick={() => void saveUser(user)} disabled={working === user.id}>Save user</button>
+                      <button className="outline-btn" onClick={() => void setUserStatus(user, user.status === 'active' ? 'suspended' : 'active')} disabled={working === user.id}>
+                        {user.status === 'active' ? 'Suspend' : 'Activate'}
+                      </button>
+                      <button className="outline-btn danger-outline" onClick={() => void archiveUser(user)} disabled={working === user.id}>Archive</button>
+                    </div>
+                  </div>
+                )
+              })}
+              {!mutableUsers.length ? <div className="empty-state">No individual login accounts.</div> : null}
+            </div>
+          </>
         )}
-      </section>
+      </details>
     </>
   )
 }
