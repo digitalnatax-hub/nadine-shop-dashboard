@@ -1426,6 +1426,7 @@ function ClientManagementPage() {
   const [businessPasswordDrafts, setBusinessPasswordDrafts] = useState<Record<string, string>>({})
   const [visiblePasswords, setVisiblePasswords] = useState<Record<string, boolean>>({})
   const [newClient, setNewClient] = useState({ name: '', category: 'Shop', username: '', password: '' })
+  const [newClientPasswordVisible, setNewClientPasswordVisible] = useState(false)
   const [loading, setLoading] = useState(true)
   const [working, setWorking] = useState('')
   const [error, setError] = useState('')
@@ -1482,9 +1483,10 @@ function ClientManagementPage() {
     setNotice('')
     setWorking('create')
     try {
-      await sendRequest('/api/admin/tenants', 'POST', newClient)
+      const payload = await sendRequest('/api/admin/tenants', 'POST', newClient)
+      setNotice(`${payload.tenant.name} created. Sign in with username ${payload.tenant.adminUsername} and the password you entered. Role: Administrator.`)
       setNewClient({ name: '', category: 'Shop', username: '', password: '' })
-      setNotice('Client and administrator account created.')
+      setNewClientPasswordVisible(false)
       await refresh()
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : 'Unable to create client.')
@@ -1691,7 +1693,14 @@ function ClientManagementPage() {
             </select>
           </label>
           <label>Administrator username<input value={newClient.username} onChange={(event) => setNewClient({ ...newClient, username: event.target.value })} required minLength={3} maxLength={32} /></label>
-          <label>Temporary password<input type="password" value={newClient.password} onChange={(event) => setNewClient({ ...newClient, password: event.target.value })} required minLength={8} maxLength={128} /></label>
+          <label>Administrator password
+            <span className="password-toggle-field">
+              <input type={newClientPasswordVisible ? 'text' : 'password'} value={newClient.password} onChange={(event) => setNewClient({ ...newClient, password: event.target.value })} required minLength={8} maxLength={128} />
+              <button type="button" aria-label={newClientPasswordVisible ? 'Hide administrator password' : 'Show administrator password'} title={newClientPasswordVisible ? 'Hide password' : 'Show password'} onClick={() => setNewClientPasswordVisible((visible) => !visible)}>
+                {newClientPasswordVisible ? <EyeOff /> : <Eye />}
+              </button>
+            </span>
+          </label>
           <div className="admin-form-actions">
             <button className="primary-btn" type="submit" disabled={working === 'create' || !migration?.complete}>
               {working === 'create' ? 'Creating…' : 'Create client'} <Plus />

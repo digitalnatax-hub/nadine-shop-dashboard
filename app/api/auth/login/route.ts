@@ -13,7 +13,8 @@ export async function POST(request: Request) {
     }
 
     const users = await getCollection<any>('users')
-    const found = await users.findOne({ username: String(username).trim() })
+    const normalizedUsername = String(username).trim().toLowerCase()
+    const found = await users.findOne({ username: normalizedUsername })
 
     if (!found || typeof found.password !== 'string' || !await verifyPassword(String(password), found.password)) {
       return NextResponse.json({ ok: false, error: 'Invalid credentials.' }, { status: 401 })
