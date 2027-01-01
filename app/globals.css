@@ -529,7 +529,11 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
 .admin-form-actions { grid-column:1/-1; display:flex; align-items:center; gap:12px; }
 .admin-form-actions span { color:var(--muted); font-size:11px; }
 .managed-client-row { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(150px,.7fr) auto; align-items:center; gap:20px; padding:15px 0; border-top:1px solid #eef1f2; }
-.managed-client-list.is-scrollable,.managed-user-list.is-scrollable,.server-roster-list.is-scrollable { max-height:270px; overflow-y:auto; overscroll-behavior:contain; padding-right:8px; scrollbar-color:#9ab8c2 #edf3f4; scrollbar-width:thin; }
+.managed-client-list.is-scrollable { height:270px; max-height:270px; overflow-x:hidden; overflow-y:scroll; overscroll-behavior:contain; padding-right:8px; scrollbar-color:#7899a5 #edf3f4; scrollbar-width:auto; scrollbar-gutter:stable; }
+.managed-client-list.is-scrollable::-webkit-scrollbar { width:10px; }
+.managed-client-list.is-scrollable::-webkit-scrollbar-thumb { border:2px solid #edf3f4; border-radius:8px; background:#7899a5; }
+.managed-client-list.is-scrollable::-webkit-scrollbar-track { background:#edf3f4; }
+.managed-user-list.is-scrollable,.server-roster-list.is-scrollable { max-height:270px; overflow-y:auto; overscroll-behavior:contain; padding-right:8px; scrollbar-color:#9ab8c2 #edf3f4; scrollbar-width:thin; }
 .managed-client-fields { display:grid; grid-template-columns:1.2fr .8fr; gap:12px; }
 .managed-client-password { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:12px; padding-top:13px; border-top:1px solid #eef1f2; }
 .managed-client-password label { display:grid; gap:6px; color:var(--muted); font-size:10px; font-weight:700; }
@@ -588,7 +592,8 @@ body { background:linear-gradient(135deg,#f8f9fa 0%,#eef5f5 100%); }
 @media(max-width:720px) {
   .superadmin-user-access { align-items:stretch; flex-direction:column; }
   .superadmin-user-access .primary-btn { width:100%; }
-  .managed-client-list.is-scrollable,.managed-user-list.is-scrollable,.server-roster-list.is-scrollable { max-height:65vh; }
+  .managed-client-list.is-scrollable { height:65vh; max-height:65vh; }
+  .managed-user-list.is-scrollable,.server-roster-list.is-scrollable { max-height:65vh; }
   .managed-client-row,.managed-user-row { display:flex; align-items:stretch; flex-direction:column; gap:12px; }
   .managed-client-fields,.managed-client-password,.server-payment-inputs { grid-template-columns:1fr; }
   .managed-actions { align-items:stretch; }
