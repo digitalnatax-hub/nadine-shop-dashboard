@@ -3315,7 +3315,7 @@ function PasswordModal({ close, onSave }: { close: () => void; onSave: (currentP
   )
 }
 
-function DebtModal({ debt, close, onSave }: { debt?: Debt | null; close: () => void; onSave: (payload: { name: string; phone?: string; amount?: number; kind: 'customer' | 'supplier'; due: string; description?: string }) => Promise<void> }) {
+function DebtModal({ debt, close, onSave }: { debt?: Debt | null; close: () => void; onSave: (payload: { name: string; phone?: string; amount: number; kind: 'customer' | 'supplier'; due: string; description?: string }) => Promise<void> }) {
   const [name, setName] = useState(debt?.name ?? '')
   const [phone, setPhone] = useState(debt?.phone ?? '')
   const [amount, setAmount] = useState(debt ? String(debt.amount) : '')

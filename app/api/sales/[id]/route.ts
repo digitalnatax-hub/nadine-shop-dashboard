@@ -1,7 +1,18 @@
 import { NextResponse } from 'next/server'
+import type { Document } from 'mongodb'
 import { ensureDatabaseSchema, getCollection } from '@/lib/db'
 
 type SaleItem = { productId?: number; name: string; qty: number; unit: string; price: number; buy: number }
+type DebtRecord = Document & {
+  id?: number
+  paymentSaleIds?: string[]
+  saleId?: string
+  paidAmount?: number
+  original?: number
+  amount?: number
+  status?: string
+  paidAt?: Date | null
+}
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -95,7 +106,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
     if (!sale) return NextResponse.json({ ok: false, error: 'Sale not found.' }, { status: 404 })
 
     if (sale.creditDebtId !== undefined) {
-      const debts = await getCollection<any>('debts')
+      const debts = await getCollection<DebtRecord>('debts')
       const creditSaleDebt = await debts.findOne({ id: Number(sale.creditDebtId), saleId: id })
       if (creditSaleDebt) {
         if (Number(creditSaleDebt.paidAmount ?? 0) > 0 || Number(creditSaleDebt.amount ?? 0) < Number(creditSaleDebt.original ?? 0)) {
@@ -133,9 +144,22 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
       const oldBalance = Number(debt.amount ?? 0)
       const nextPaidAmount = Math.max(0, oldPaidAmount - paymentAmount)
       const nextBalance = oldBalance + paymentAmount
+      const paymentSaleIds = debt.paymentSaleIds
       const reopened = await debts.updateOne(
-        { id: debt.id, $or: [{ paymentSaleIds: id }, { saleId: id }] },
-        { $set: { status: 'unpaid', amount: nextBalance, paidAmount: nextPaidAmount, paidAt: null }, $pull: { paymentSaleIds: id } },
+        {
+          id: debt.id,
+          $or: [{ paymentSaleIds: id }, { saleId: id }],
+          ...(paymentSaleIds === undefined ? { paymentSaleIds: { $exists: false } } : { paymentSaleIds }),
+        },
+        {
+          $set: {
+            status: 'unpaid',
+            amount: nextBalance,
+            paidAmount: nextPaidAmount,
+            paidAt: null,
+            ...(paymentSaleIds === undefined ? {} : { paymentSaleIds: paymentSaleIds.filter((paymentSaleId) => paymentSaleId !== id) }),
+          },
+        },
       )
       if (!reopened.modifiedCount) return NextResponse.json({ ok: false, error: 'Debt balance could not be restored.' }, { status: 409 })
       const deletedSettlement = await sales.deleteOne({ _id: sale._id })
